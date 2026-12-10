@@ -2,8 +2,6 @@
 title: Rate limiting for agents
 description: Learn how to optimize agent with rate limiting, detect transient exceptions, perform an exponential backoff, and know about add per agent thread limit for all agents.
 ms.topic: article
-ms.localizationpriority: medium
-ms.owner: angovil
 ms.date: 11/30/2026
 ---
 
@@ -11,7 +9,7 @@ ms.date: 11/30/2026
 
 Rate limiting is a method to limit messages to a certain maximum frequency. As a general principle, your application must limit the number of messages it posts to an individual chat or channel conversation. This ensures an optimal experience and messages don't appear as spam to your users.
 
-To protect Microsoft Teams and its users, the bot APIs provide a rate limit for incoming requests. Apps that go over this limit receive an `HTTP 429 Too Many Requests` error status. All requests are subject to the same rate limiting policy, including sending messages, channel enumerations, and roster fetches.
+To protect Microsoft Teams and its users, Agent Communication Service operations enforce rate limits for incoming requests. Apps that go over this limit receive an `HTTP 429 Too Many Requests` error status. All requests are subject to the same rate limiting policy, including sending messages, channel enumerations, and roster fetches.
 
 As the exact values of rate limits are subject to change, your application must implement the appropriate backoff behavior when the API returns `HTTP 429 Too Many Requests`.
 
