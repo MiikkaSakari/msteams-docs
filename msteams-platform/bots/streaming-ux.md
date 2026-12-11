@@ -1,7 +1,7 @@
 ---
 title: Stream Agent Messages
 description: Stream agent messages in Microsoft Teams to show real-time informative updates and progressive responses. Learn how to implement streaming with Teams SDK or REST API.
-ms.date: 12/04/2026
+ms.date: 12/11/2026
 ms.topic: article
 zone_pivot_groups: teams-sdk-languages
 ---
@@ -55,30 +55,28 @@ Streamed messages sent using extended Markdown mode render their formatting prog
 
 ## General developer considerations for streaming
 
-An agent can maintain only one open stream per conversation, but can have streams open in multiple conversations concurrently. Message handlers can run concurrently, so serialize turns per conversation or finalize an in-flight stream before starting another stream in the same conversation.
-
-Each informative update text must not be more than 1 kb or 1000 characters.
-
-Once an agent begins emitting streamed content, any further informative updates it emits will not be displayed.
-
-[Extended Markdown mode](how-to/format-your-bot-messages.md) is compatible with message content streaming and enables progressively rendered formatting.
-
-Streams time out 10 minutes after the agent writes the first informative update or content chunk. After that, the service rejects further chunks for that message with a `403 ContentStreamNotAllowed` error and the message `Content stream finished due to exceeded streaming time.` Pacing requests doesn't extend this wall-clock limit.
+- An agent can have more than one stream open in the same conversation, for example one at the top level and one in a thread, and can have streams open in multiple conversations concurrently.
+- Each informative update text must not be more than 1 kb or 1000 characters.
+- Streams time out 10 minutes after the agent writes the first informative update or content chunk. After that, the service rejects further chunks for that message with a `403 ContentStreamNotAllowed` error and the message `Content stream finished due to exceeded streaming time.` Pacing requests doesn't extend this wall-clock limit.
+- Informative updates and message content streaming are intended for responding to specific user messages within the context of the received message's activity handler. They're not supported in [proactive messaging scenarios](how-to/conversations/send-proactive-messages.md).
 
 > [!IMPORTANT]
 > An informative update starts the same 10-minute window as a response chunk. If lengthy preparation is required before any output is available, complete that work before opening the stream so that it doesn't consume the streaming window.
 
-Informative updates and message content streaming are intended for responding to specific user messages within the context of the received message's activity handler. They're not supported in [proactive messaging scenarios](how-to/conversations/send-proactive-messages.md).
+Rendering:
 
-Some messaging features, such as attachment, AI labels, feedback buttons, and sensitivity labels are only rendered once the agent finishes streaming. For more information, see [attachments](/azure/bot-service/rest-api/bot-framework-rest-connector-add-rich-cards), [AI Content Labels](~/bots/how-to/bot-messages-ai-generated-content.md), and [user feedback controls](~/agents-in-teams/integrate-ai/user-feedback-controls.md).
+- Once an agent begins emitting streamed content, any further informative updates it emits will not be displayed.
+- When using a [plan](~/agents-in-teams/integrate-ai/agent-plans.md), start the plan first and skip informative updates.
+- [Extended Markdown mode](how-to/format-your-bot-messages.md) is compatible with message content streaming and enables progressively rendered formatting.
+- Some messaging features, such as attachment, AI labels, feedback buttons, and sensitivity labels are only rendered once the agent finishes streaming. For more information, see [attachments](/azure/bot-service/rest-api/bot-framework-rest-connector-add-rich-cards), [AI Content Labels](~/agents-in-teams/integrate-ai/ai-content-labels.md), and [user feedback controls](~/agents-in-teams/integrate-ai/user-feedback-controls.md).
 
 ## Implement streaming with Teams SDK
 
-The stream is exposed on the incoming message activity context. Use the stream object to send informative updates, emit content chunks, and finalize the response when generation is complete. The SDK handles throttling for you, so you can emit chunks as your model produces them without manually pacing each request. In TypeScript and Python, the SDK closes the stream automatically when the handler ends if you haven't closed it explicitly. In C#, you must explicitly close the stream with `writer.FinalizeResponseAsync(finalActivity)`.
+The stream is exposed on the incoming message activity context. Use the stream object to send informative updates, emit content chunks, and finalize the response when generation is complete. The SDK handles throttling for you, so you can emit chunks as your model produces them without manually pacing each request. In C#, the writer paces chunks but doesn't retry a request that the service throttles with `429`. In TypeScript and Python, the SDK closes the context's stream automatically when the handler returns normally, if you haven't closed it explicitly. In C#, you must explicitly close every stream with `writer.FinalizeResponseAsync()`.
 
 ::: zone pivot="teams-sdk-csharp"
 
-Use `TeamsStreamingWriter` to write informative updates and stream content from the message context. After appending all content chunks, explicitly close the stream by calling `writer.FinalizeResponseAsync(finalActivity)` with the final message activity. The C# SDK doesn't close the stream automatically when the handler returns. When the streamed response uses richer formatting, set the final message activity's `TextFormat` property to `extendedmarkdown`. Some message features, such as AI labels or cards, are rendered only after the stream closes.
+Use `TeamsStreamingWriter` to write informative updates and stream content from the message context. After appending all content chunks, explicitly close the stream by calling `writer.FinalizeResponseAsync(finalActivity)` with the final message activity. The C# SDK doesn't close the stream automatically when the handler returns. When the streamed response uses richer formatting, set the final message activity's `TextFormat` property to `extendedmarkdown`.
 
 ```csharp
 teams.OnMessage(async (context, cancellationToken) =>
@@ -88,10 +86,9 @@ teams.OnMessage(async (context, cancellationToken) =>
   await writer.SendInformativeUpdateAsync("Reviewing the latest project status...", cancellationToken);
   await Task.Delay(1000, cancellationToken);
 
-  var finalActivity = new Activity
+  var finalActivity = new MessageActivityInput
   {
-    Type = ActivityTypes.Message,
-    TextFormat = "extendedmarkdown",
+    TextFormat = TextFormats.ExtendedMarkdown,
     Text = """
     ## Project status
 
@@ -108,7 +105,34 @@ teams.OnMessage(async (context, cancellationToken) =>
 });
 ```
 
-The emitted content can include markdown headings, task lists, and emphasis to improve readability while the message streams in. If you include additional message features such as an AI label or card, they render only after the stream is closed.
+The emitted content can include markdown headings, task lists, and emphasis to improve readability while the message streams in.
+
+For a more natural streaming experience, append a sequence of markdown-formatted text chunks and let Teams progressively render them as they arrive. A chunk's text format also applies to the following chunks and to the final message.
+
+```csharp
+teams.OnMessage(async (context, cancellationToken) =>
+{
+  TeamsStreamingWriter writer = TeamsStreamingWriter.CreateFromContext(context);
+
+  await writer.SendInformativeUpdateAsync("Starting the *extended* markdown stream...", TextFormats.Markdown, cancellationToken);
+  await Task.Delay(1000, cancellationToken);
+
+  string[] chunks =
+  [
+    "### Release summary\n\n- [x] Build complete\n- [x] Tests passed\n",
+    "- [ ] Final sign-off pending\n\nThe app is ready to ship once approval is received.\n",
+    "**Important:** package validation is still running in the background.",
+  ];
+
+  foreach (string chunk in chunks)
+  {
+    await Task.Delay(500, cancellationToken);
+    await writer.AppendResponseAsync(new MessageActivityInput().WithText(chunk, TextFormats.ExtendedMarkdown), cancellationToken);
+  }
+
+  await writer.FinalizeResponseAsync(cancellationToken: cancellationToken);
+});
+```
 
 ### Chunk pacing and errors
 
@@ -128,19 +152,15 @@ For a long-running response, hand off from streaming to ordinary message updates
 
 1. Track elapsed time from the first informative update or response chunk, not from the start of the handler.
 1. Stream normally, then call `writer.FinalizeResponseAsync()` before the limit, for example after nine minutes. Keep track of whether the handoff has occurred separately from the follow-up message ID.
-1. Send one follow-up message with `context.SendAsync()` and retain its returned `SendActivityResponse.Id`. Include only text generated after the handoff, because the finalized streamed message already contains the earlier text.
+1. Send one follow-up message with `context.ReplyAsync()` and `new ReplyOptions { Mode = ReplyMode.Thread }`, so it goes in the same thread as the stream, and retain its returned `SendActivityResponse.Id`. If you created the writer with the match-level placement, use `context.SendAsync()` instead. Include only text generated after the handoff, because the finalized streamed message already contains the earlier text.
 1. Accumulate subsequent text and edit the follow-up message with `context.Api.Conversations.UpdateActivityAsync()`, using the conversation ID and the follow-up message ID. Pace these edits in seconds, for example every three seconds, rather than sending an update for each token.
 1. When generation ends, send a final update with all remaining continuation text. If no handoff was needed, finalize the stream instead.
 
-`FinalizeResponseAsync()` doesn't return the finalized message or expose its ID, so this pattern uses a separate follow-up message. `context.SendAsync()` always creates a new activity, even if the supplied activity contains an ID; use `UpdateActivityAsync()` to edit the follow-up.
+`FinalizeResponseAsync()` doesn't return the finalized message or expose its ID, so this pattern uses a separate follow-up message. The reply or send method always creates a new activity, even if the supplied activity contains an ID; use `UpdateActivityAsync()` to edit the follow-up.
 
-The response from `context.SendAsync()` and its `Id` can be null. Without a message ID, the continuation can't be edited. Don't send another follow-up merely because the ID is missing.
+The returned response and its `Id` can be null. Without a message ID, the continuation can't be edited. Don't send another follow-up merely because the ID is missing.
 
 Ordinary activity updates aren't subject to the streaming time limit, but they remain subject to normal activity throttling. Check `writer.TimedOut` to detect whether the stream exceeded its window before the handoff.
-
-### Start another streamed message
-
-In SDK 2.2 or later, calling `writer.AppendResponseAsync()` after finalizing a stream resets the writer's buffered state and starts a separate message with a new stream ID and a new 10-minute window. It doesn't reopen or extend the finalized message. Use this for a genuinely separate answer, not to extend the streaming window for a single response.
 
 ::: zone-end
 
@@ -148,7 +168,7 @@ In SDK 2.2 or later, calling `writer.AppendResponseAsync()` after finalizing a s
 
 Use the `stream` object on the incoming message activity context to send informative updates and emit content chunks. `stream.update` can be called multiple times with different update text, and `stream.emit` writes a chunk of message content into the active conversation bubble. The SDK handles throttling for you, so you can emit chunks as your model produces them without manually pacing requests. If you don't close the stream explicitly, the SDK finalizes it automatically when the message handler exits.
 
-Use `stream.emit` to write a chunk of content to the stream. Chunks will be rendered into the message as soon as they are received by Teams. After the first call to `stream.emit`, informative updates will no longer be shown and `stream.update` will have no effect.
+Use `stream.emit` to write a chunk of content to the stream. Chunks will be rendered into the message as soon as they are received by Teams. After the first call to `stream.emit`, `stream.update` has no effect.
 
 ```typescript
 app.on('message', async ({ activity, stream }) => {
@@ -170,7 +190,23 @@ app.on('message', async ({ activity, stream }) => {
 });
 ```
 
-The same pattern works for multi-part responses that stream progressively, using extended Markdown to render headings, lists, and inline emphasis as each chunk arrives.
+For a more natural streaming experience, emit a sequence of markdown-formatted text chunks and let Teams progressively render them as they arrive.
+
+```typescript
+app.on('message', async ({ stream }) => {
+  stream.update('Starting the *extended* markdown stream...', 'markdown');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+
+  for (const chunk of [
+    '### Release summary\n\n- [x] Build complete\n- [x] Tests passed\n',
+    '- [ ] Final sign-off pending\n\nThe app is ready to ship once approval is received.\n',
+    '**Important:** package validation is still running in the background.',
+  ]) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    stream.emit(new MessageActivityInput(chunk).withTextFormat('extendedmarkdown'));
+  }
+});
+```
 
 ::: zone-end
 
@@ -178,7 +214,7 @@ The same pattern works for multi-part responses that stream progressively, using
 
 Use the `stream` object on the incoming message activity context to send informative updates and emit content chunks. `stream.update` can be called multiple times with different update text, and `stream.emit` writes a chunk of message content into the active conversation bubble. The SDK handles throttling for you, so you can emit chunks as your model produces them without manually pacing requests. If you don't close the stream explicitly, the SDK finalizes it automatically when the message handler exits.
 
-Use `stream.emit` to write a chunk of content to the stream. Chunks will be rendered into the message as soon as they are received by Teams. After the first call to `stream.emit`, informative updates will no longer be shown and `stream.update` will have no effect.
+Use `stream.emit` to write a chunk of content to the stream. Chunks will be rendered into the message as soon as they are received by Teams. After the first call to `stream.emit`, `stream.update` has no effect.
 
 ```python
 @app.on_message
@@ -235,8 +271,6 @@ async def handle_message(ctx: ActivityContext[MessageActivity]):
 
 ::: zone pivot="teams-sdk-typescript"
 
-`stream.update()` is ignored after response text has accumulated.
-
 `stream.canceled` and `StreamCancelledError` are deprecated in SDK 2.2 and later. `stream.canceled` always returns `false`. Remove any code that depends on them.
 
 A stream needs response text or an informative update to create its message. If its only output is attachments, `stream.close()` doesn't create a message. Use `send()` to send those attachments instead.
@@ -245,43 +279,268 @@ A stream needs response text or an informative update to create its message. If 
 
 ::: zone pivot="teams-sdk-python"
 
-`ctx.stream.update()` is ignored after response text has accumulated.
-
 `ctx.stream.canceled` is deprecated in SDK 2.2 and later and always returns `False`. `ctx.stream.emit()` no longer raises `StreamCancelledError`. Remove any code that depends on stream cancellation.
 
 A stream needs response text or an informative update to create its message. If its only output is attachments, `ctx.stream.close()` doesn't create a message. Use `ctx.send()` to send those attachments instead.
 
 ::: zone-end
 
-### Streaming in threads
+### Stream placement in threads
 
-The first request for a streamed message follows the context-level message placement rules in [Use threads in channels and one-on-one agent chats](how-to/conversations/agent-chat-threads.md#choose-where-a-message-goes). In a one-on-one chat, a stream responding to an L2 message starts in that thread. A stream responding to L1 starts at the top level. In a channel, the stream starts in the incoming message's thread.
+> [!NOTE]
+> Stream placement is available starting in Teams SDK version 2.3.0. The stream placement APIs are in preview and may change.
 
-The SDK uses the reply chain route only when the incoming activity supplies the reply chain and containing chat or channel IDs. Without those IDs, it uses the incoming conversation. Only the first request uses the reply chain route. Later chunks use the incoming conversation and the stream ID returned by the first request.
+A stream that answers an eligible top-level chat message starts a thread under that message by default. In earlier versions, the stream stayed at the top level, so after you upgrade, streamed answers to top-level chat messages appear in a thread. In a channel, a stream goes in the thread of the user's message. When the user's message is already in a thread, the stream goes in that thread. When threading isn't supported or the required reply chain information isn't available, for example in a meeting, the stream goes to the same (non-threaded) conversation as the incoming activity. The app's [reply mode](how-to/conversations/agent-chat-threads.md#choose-a-reply-mode) controls only the context-level reply method, not streams. You choose placement per stream when you create it, and there's no app-level stream placement setting. For more information about threads, see [Use threads in channels and one-on-one agent chats](how-to/conversations/agent-chat-threads.md).
 
-If the first reply chain request returns HTTP `404` in a channel, the SDK retries through the incoming conversation, keeping the stream in the channel thread. It doesn't fall back in a one-on-one chat.
+To keep a stream at the level of the user's message instead, create a separate stream with the match-level placement. A created stream is independent of the default stream and of other created streams, and your code closes it. A created stream that your code doesn't close is left to the service's streaming timeout. Everything sent on a stream lands where the stream lands, including Adaptive Cards and other attachments on the final message.
 
 ::: zone pivot="teams-sdk-csharp"
 
-Create the writer with `TeamsStreamingWriter.CreateFromContext(context)` to apply this placement. The routing options are internal, so a writer can't otherwise be started in a reply chain.
+`TeamsStreamingWriter.CreateFromContext(context)` uses the thread placement. To choose the placement, use the `CreateFromContext(context, options)` overload with `CreateStreamOptions`; each call returns a separate writer. The overload, `CreateStreamOptions` and `StreamPlacement` are experimental, so using them produces the `ExperimentalTeamsThreading` compiler diagnostic unless you suppress it, for example with `#pragma warning disable ExperimentalTeamsThreading`.
 
-The first request can be sent by `AppendResponseAsync()`, `SendInformativeUpdateAsync()`, or `FinalizeResponseAsync()`. An error from that request is thrown by the awaited call.
+```csharp
+teams.OnMessage(async (context, cancellationToken) =>
+{
+    // Starts a thread under a top-level chat message.
+    TeamsStreamingWriter writer = TeamsStreamingWriter.CreateFromContext(context);
+    await writer.AppendResponseAsync("This answer streams in the thread.", cancellationToken);
+    await writer.FinalizeResponseAsync(cancellationToken: cancellationToken);
+
+    // Stays at the level of the user's message.
+#pragma warning disable ExperimentalTeamsThreading
+    TeamsStreamingWriter topLevel = TeamsStreamingWriter.CreateFromContext(
+        context,
+        new CreateStreamOptions { Placement = StreamPlacement.MatchLevel });
+#pragma warning restore ExperimentalTeamsThreading
+    await topLevel.AppendResponseAsync("This answer streams at the level of the user's message.", cancellationToken);
+    await topLevel.FinalizeResponseAsync(cancellationToken: cancellationToken);
+});
+```
 
 ::: zone-end
 
 ::: zone pivot="teams-sdk-typescript"
 
-The handler's `stream` already has this placement configured. For a custom activity sender, `IActivitySender.createStream(ref, options)` accepts the experimental `StreamOptions` type with `replyChain: { chatOrChannelId, replyChainId }`. The channel `404` fallback applies only when `ref.conversation.conversationType` is `channel`.
+`stream` in a handler uses the thread placement. To choose the placement, call `stream.create({ placement })`; each call returns a separate stream. `create()` and its options are in preview and may change.
 
-An error from the first chunk is logged rather than thrown by `stream.emit()`.
+```typescript
+app.on('message', async ({ stream }) => {
+  // Starts a thread under a top-level chat message.
+  stream.emit('This answer streams in the thread.');
+
+  // Stays at the level of the user's message.
+  const topLevel = stream.create({ placement: 'matchLevel' });
+  topLevel.emit("This answer streams at the level of the user's message.");
+  await topLevel.close();
+});
+```
 
 ::: zone-end
 
 ::: zone pivot="teams-sdk-python"
 
-The handler's `ctx.stream` already has this placement configured. When constructing an `HttpStream` yourself, pass `StreamOptions(StreamReplyChain(chat_or_channel_id, reply_chain_id))` as `options`. Both option types are experimental.
+`ctx.stream` uses the thread placement. To choose the placement, call `ctx.stream.create(placement=...)`; each call returns a separate stream. `create()` is experimental, so each call emits an `ExperimentalWarning` with the `ExperimentalTeamsThreading` diagnostic.
 
-The first chunk is sent by a background task. An error from that request is raised in that task, not by `ctx.stream.emit()`.
+```python
+@app.on_message
+async def handle_message(ctx: ActivityContext[MessageActivity]):
+    # Starts a thread under a top-level chat message.
+    ctx.stream.emit("This answer streams in the thread.")
+
+    # Stays at the level of the user's message.
+    top_level = ctx.stream.create(placement="match_level")
+    top_level.emit("This answer streams at the level of the user's message.")
+    await top_level.close()
+```
+
+::: zone-end
+
+### Run streams at the same time
+
+Streams are independent, so you can send on more than one at the same time, for example a detailed answer in the thread and a short summary at the level of the user's message.
+
+::: zone pivot="teams-sdk-csharp"
+
+```csharp
+WebApplication webApp = builder.Build();
+ILogger logger = webApp.Logger;
+
+teams.OnMessage(async (context, cancellationToken) =>
+{
+    TeamsStreamingWriter thread = TeamsStreamingWriter.CreateFromContext(context);
+#pragma warning disable ExperimentalTeamsThreading
+    TeamsStreamingWriter topLevel = TeamsStreamingWriter.CreateFromContext(
+        context,
+        new CreateStreamOptions { Placement = StreamPlacement.MatchLevel });
+#pragma warning restore ExperimentalTeamsThreading
+
+    await Task.WhenAll(
+        thread.SendInformativeUpdateAsync("Preparing the detailed answer...", cancellationToken),
+        topLevel.SendInformativeUpdateAsync("Preparing a summary...", cancellationToken));
+
+    await Task.WhenAll(
+        thread.AppendResponseAsync("The detailed answer streams in the thread.", cancellationToken),
+        topLevel.AppendResponseAsync("The summary streams at the level of the user's message.", cancellationToken));
+
+    // Finals are spaced because the service can throttle simultaneous finalization in one conversation.
+    try
+    {
+        await thread.FinalizeResponseAsync(cancellationToken: cancellationToken);
+    }
+    finally
+    {
+        await Task.Delay(1000, CancellationToken.None);
+        try
+        {
+            await topLevel.FinalizeResponseAsync(cancellationToken: CancellationToken.None);
+        }
+        catch (Exception error)
+        {
+            logger.LogError(error, "Failed to finalize the match-level stream.");
+        }
+    }
+});
+```
+
+::: zone-end
+
+::: zone pivot="teams-sdk-typescript"
+
+```typescript
+app.on('message', async ({ stream, log }) => {
+  const topLevel = stream.create({ placement: 'matchLevel' });
+
+  stream.update('Preparing the detailed answer...');
+  topLevel.update('Preparing a summary...');
+
+  stream.emit('The detailed answer streams in the thread.');
+  topLevel.emit("The summary streams at the level of the user's message.");
+
+  // Finals are spaced because the service can throttle simultaneous finalization in one conversation.
+  try {
+    await stream.close();
+  } finally {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      await topLevel.close();
+    } catch (error) {
+      log.error('Failed to close the match-level stream', error);
+    }
+  }
+});
+```
+
+::: zone-end
+
+::: zone pivot="teams-sdk-python"
+
+```python
+@app.on_message
+async def handle_message(ctx: ActivityContext[MessageActivity]):
+    top_level = ctx.stream.create(placement="match_level")
+
+    ctx.stream.update("Preparing the detailed answer...")
+    top_level.update("Preparing a summary...")
+
+    ctx.stream.emit("The detailed answer streams in the thread.")
+    top_level.emit("The summary streams at the level of the user's message.")
+
+    # Finals are spaced because the service can throttle simultaneous finalization in one conversation.
+    try:
+        await ctx.stream.close()
+    finally:
+        await asyncio.sleep(1)
+        try:
+            await top_level.close()
+        except Exception:
+            ctx.logger.exception("Failed to close the match-level stream")
+```
+
+::: zone-end
+
+::: zone pivot="teams-sdk-typescript"
+
+### Stream events
+
+Each stream has its own `events`, which emit `chunk` for each chunk sent and `close` when the stream closes. The events on `stream` in a handler describe only the default stream, so subscribe on a created stream to observe it. Chunks and final messages sent on any stream also trigger the app's `activity.sent` event. For more information about app events, see [Listen to events](../concepts/listening-events.md).
+
+::: zone-end
+
+::: zone pivot="teams-sdk-python"
+
+### Stream events
+
+Each stream has its own handlers. Register them with `on_chunk`, called for each chunk sent, and `on_close`, called when the stream closes. Handlers registered on `ctx.stream` describe only the default stream, so register on a created stream to observe it. Chunks and final messages sent on any stream also trigger the app's `activity_sent` event. For more information about app events, see [Listen to events](../concepts/listening-events.md).
+
+::: zone-end
+
+### Reuse a stream
+
+After a stream is closed successfully, sending more content on the same stream starts a new response at the same placement. Wait for the close to finish before you send more. The new response is a separate message with its own 10-minute streaming window; it doesn't reopen or extend the closed message. To run streams independently, or to place them differently, create separate streams instead.
+
+::: zone pivot="teams-sdk-csharp"
+
+```csharp
+TeamsStreamingWriter writer = TeamsStreamingWriter.CreateFromContext(context);
+await writer.AppendResponseAsync("First answer.", cancellationToken);
+await writer.FinalizeResponseAsync(cancellationToken: cancellationToken);
+
+// Starts a second response at the same placement.
+await writer.AppendResponseAsync("Second answer.", cancellationToken);
+await writer.FinalizeResponseAsync(cancellationToken: cancellationToken);
+```
+
+::: zone-end
+
+::: zone pivot="teams-sdk-typescript"
+
+```typescript
+const answer = stream.create();
+answer.emit('First answer.');
+await answer.close();
+
+// Starts a second response at the same placement.
+answer.emit('Second answer.');
+await answer.close();
+```
+
+::: zone-end
+
+::: zone pivot="teams-sdk-python"
+
+```python
+answer = ctx.stream.create()
+answer.emit("First answer.")
+await answer.close()
+
+# Starts a second response at the same placement.
+answer.emit("Second answer.")
+await answer.close()
+```
+
+::: zone-end
+
+### Handle stream errors
+
+In TypeScript and Python, when the service rejects the request that starts the streamed response, for example with a not-allowed `403` or a plan conflict, the error is surfaced by awaiting `close()`, not by the synchronous `emit()` call. A `400` or `403` rejection, or a plan conflict, stops further attempts. After other failures, such as a network error or a `404`, `429`, or `5xx` response, the next `emit()` or `update()` tries again. After one of those other failures, if the stream still hasn't started when you call `close()`, `close()` makes one final attempt and throws the latest error if that attempt fails.
+
+In TypeScript and Python, if you don't close the default stream yourself, the SDK closes it after your handler returns. If that close throws, the error goes to the app's error event, the turn fails, and Teams might redeliver the message. To handle the rejection yourself, close the default stream in your handler and catch the error, or create a stream with the match-level placement instead. This doesn't apply to streams you create with `create()`, which the SDK never closes for you, so their errors surface only where you await `close()`.
+
+In C#, the awaited writer call that sends that request throws on rejection. If you don't catch the exception, the turn fails, and Teams might redeliver the message. To handle the rejection, catch the exception from the writer call, or create the writer with the match-level placement instead. In a chat, the SDK doesn't automatically resend a rejected streamed response at the top level.
+
+::: zone pivot="teams-sdk-typescript"
+
+### Test doubles for the context stream
+
+`stream` in a handler is typed `IContextStreamer`. If your tests replace it with a test double, the double must implement `create()`, which returns an `IStreamer`, and the `timedOut` property.
+
+::: zone-end
+
+::: zone pivot="teams-sdk-python"
+
+### Test doubles for the context stream
+
+`ctx.stream` is typed `ContextStreamerProtocol`. If your tests replace it with a test double, the double must implement `create(*, placement="thread")`, which returns a `StreamerProtocol`, and the `timed_out` property.
 
 ::: zone-end
 
@@ -337,7 +596,7 @@ The `201 Created` response will include a JSON payload with an `id` property who
 
 ### Send informative updates and message content updates
 
-Once the stream is open, send additional requests using the stream's ID to display informative updates and stream message content. Include the following payload follows:
+Once the stream is open, send additional requests using the stream's ID to display informative updates and stream message content. Include the following payload values:
 
 - `type`: `typing`
 - `replyToId`: The ID of the user message being responded to. Optional in one-on-one conversations, but streaming and informative updates will render in a legacy experience.
@@ -396,7 +655,7 @@ Once message generation is complete, close the stream by sending a message activ
 - `text`: The complete message contents
 - `entities[0].type`: `streamInfo`
 - `entities[0].streamId`: The `id` value obtained from the initial response
-- `entities[0.streamType`: `final`
+- `entities[0].streamType`: `final`
 
 Do not include `entities[0].streamSequence` in the final request payload.
 
@@ -438,14 +697,14 @@ The following are the success and error codes:
 
 ### Success codes
 
-| Http status code | Return value | Description |
+| HTTP status code | Return value | Description |
 | --- | --- | --- |
 | `201` | `streamId`, this is the same as `activityId` such as `{"id":"1728640934763"}` | The agent returns this value after sending the initial streaming request. </br> For any subsequent streaming requests, the `streamId` is required. |
 | `202` | `{}` | Success code for any subsequent streaming requests. |
 
 ### Error codes
 
-| Http status code | Error code | Error message | Description |
+| HTTP status code | Error code | Error message | Description |
 | --- | --- | --- | --- |
 | `202` | `ContentStreamSequenceOrderPreConditionFailed` | `PreCondition failed exception when processing streaming activity.` | Few streaming requests might arrive out of sequence and get dropped. The most recent streaming request, determined by `streamSequence`, is used when requests are received in a disordered manner. Ensure to send each request in a sequential manner. |
 | `400` | `BadRequest` | Depending on the scenario, you might encounter various error messages such as `Start streaming activities should include text` | The incoming payload doesn't adhere to or contain the necessary values. |
@@ -460,13 +719,12 @@ The following are the success and error codes:
 
 | Sample name | Description | Node.js | C# | Python |
 | --- | --- | --- | --- | --- |
-| Teams SDK streaming sample | This sample shows how to stream agent responses and use extended Markdown formatting in the latest SDKs. | [View](https://github.com/microsoft/teams-sdk/tree/release/v1/js/samples/04.ai-apps/a.teamsChefBot) | [View](https://github.com/microsoft/teams-sdk/tree/release/v1/dotnet/samples) | [View](https://github.com/microsoft/teams.py/tree/main/examples/stream) |
-| Streaming + extended Markdown sample | This sample demonstrates progressive rendering of markdown-formatted output while content is still streaming. | [View](https://github.com/microsoft/teams-sdk/tree/release/v1/js/samples/04.ai-apps/a.teamsChefBot) | NA | [View](https://github.com/microsoft/teams-sdk/tree/release/v1/python/samples/04.ai.h.chainedActions.listBot-streaming) |
+| Teams SDK streaming sample | This sample shows how to stream agent responses, including progressive rendering of extended Markdown formatting. | [View](https://github.com/microsoft/teams.ts/tree/main/examples/stream) | [View](https://github.com/microsoft/teams.net/tree/main/samples/StreamingBot) | [View](https://github.com/microsoft/teams.py/tree/main/examples/stream) |
 
 ## See also
 
 - [Format your bot messages](how-to/format-your-bot-messages.md)
-- [AI Content Labels](~/bots/how-to/bot-messages-ai-generated-content.md)
+- [AI Content Labels](~/agents-in-teams/integrate-ai/ai-content-labels.md)
 - [User feedback controls](~/agents-in-teams/integrate-ai/user-feedback-controls.md)
-- [Teams SDK](/microsoftteams/platform/teams-ai-library/welcome)
+- [Teams SDK](/microsoftteams/platform/teams-sdk/welcome)
 - [Best practices and features checklist for Teams agents](how-to/teams-conversational-ai/agents-best-practices-features-checklist.md)

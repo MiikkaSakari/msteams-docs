@@ -2,7 +2,7 @@
 title: Best Practices and Features Checklist for Teams Agents
 description: Agent best practices for Microsoft Teams cover the features every agent should implement, from conversational context to citations. Review the checklist and build a great experience.
 ms.topic: overview
-ms.date: 10/09/2026
+ms.date: 12/11/2026
 ---
 
 # Best practices and features checklist for Teams agents
@@ -17,7 +17,7 @@ Agents that participate in Teams group chats and channels must opt in via config
 
 ## Message streaming and informative updates
 
-Like many agent chat experiences, Teams agents can [stream messages](../../streaming-ux.md) to maximize responsiveness. Before streaming begins, they can display informative updates to indicate liveness and provide insight into how the message is being generated.
+Like many agent chat experiences, Teams agents can [stream messages](../../streaming-ux.md) to maximize responsiveness. Before streaming begins, they can display informative updates to indicate liveness and provide insight into how the message is being generated. When using a [plan](../../../agents-in-teams/integrate-ai/agent-plans.md), start the plan first and skip informative updates.
 
 :::image type="content" source="../../../assets/images/bots/ai-streaming-ux.gif" alt-text="Animated screen capture depicting an agent's informative status updates, followed by message content being streamed as it is generated":::
 

@@ -3,7 +3,7 @@ title: Adaptive Card actions in Teams SDK
 description: Learn about Adaptive Card action types such as Action.Execute, Action.OpenUrl, Action.ShowCard, and Action.ToggleVisibility, and how to handle card actions using the Teams SDK.
 ms.localizationpriority: medium
 ms.topic: article
-ms.date: 12/02/2026
+ms.date: 12/11/2026
 ---
 
 <!-- markdownlint-disable MD024 -->
@@ -29,9 +29,9 @@ The Teams SDK provides builder helpers and server-side handlers that simplify wo
 
 ## Respond from a card action handler
 
-A message sent through the Teams SDK context from an `Action.Execute` or `Action.Submit` handler is placed relative to the card the user selected. In a one-on-one chat, a response to a card inside a thread goes into that thread. A response to a top-level card stays at the top level.
+If an `Action.Execute` or `Action.Submit` handler responds with a message through the Teams SDK context, that message is placed relative to the card the user selected. In a chat that supports threading, a response to a card inside a thread goes into that thread. For a top-level card, the send method stays at the top level, while a reply or the default stream starts a thread under the card when the card message can be a thread root (Teams SDK 2.3.0 and later).
 
-In a channel, a card action arriving as a `message`, such as `Action.Submit`, routes the response through the thread's reply chain. Responses to other card action activity types go to the incoming conversation. For the routing rules and message ID requirements, see [Context routing and failures](../../bots/how-to/conversations/agent-chat-threads.md#context-routing-and-failures) and [Identify the incoming activity's level](../../bots/how-to/conversations/agent-chat-threads.md#identify-the-incoming-activitys-level).
+In a channel, a card action arriving as a `message`, such as `Action.Submit`, routes the response through the thread's reply chain. Responses to other card action activity types go to the incoming conversation. For the routing rules and message ID requirements, see [How context-level replies are placed](../../bots/how-to/conversations/agent-chat-threads.md#how-context-level-replies-are-placed) and [Identify the incoming activity's level](../../bots/how-to/conversations/agent-chat-threads.md#identify-the-incoming-activitys-level).
 
 ## Create actions with the SDK
 

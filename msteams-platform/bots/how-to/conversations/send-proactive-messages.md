@@ -5,7 +5,7 @@ ms.topic: article
 ms.owner: nickwalk
 ms.author: nickwalk
 ms.localizationpriority: high
-ms.date: 11/27/2026
+ms.date: 12/11/2026
 ---
 
 # Proactive messages
@@ -20,7 +20,7 @@ To send a proactive message to a user, a group chat, or a team, your agent must 
 
 You can [proactively install your app using Microsoft Graph](#proactively-install-your-app-using-graph) in a team, if necessary, or use a [custom app policy](/microsoftteams/teams-custom-app-policies-and-settings) to install an app in your teams and for organization's users. For certain scenarios, you must proactively install your app using Graph. For a user to receive proactive messages, install the app for the user or make the user a part of a team in which the app is installed.
 
-Sending a proactive message is different from sending a regular message. Proactive messages are sent via `app.SendAsync()` outside an activity handler. The SDK creates the conversation automatically when you call `app.SendAsync()`. You need a `conversationId`; the SDK resolves the service URL automatically. For example, a new one-on-one chat or a new conversation thread in a channel. You can't create a new group chat or a new channel in a team with proactive messaging.
+Sending a proactive message is different from sending a regular message. Proactive messages are sent with the app-level send method outside an activity handler. You need a `conversationId`, which you can get by [creating the conversation](#create-the-conversation), for example a new one-on-one chat or a new conversation thread in a channel. Service URL routing depends on the SDK language. For TypeScript destination-specific routing, see [Per-call service URLs in TypeScript](#per-call-service-urls-in-typescript). You can't create a new group chat or a new channel in a team with proactive messaging.
 
 To send a proactive message, follow these steps:
 
@@ -75,7 +75,7 @@ For `serviceUrl`, use the value from an incoming activity triggering the flow or
 > [!WARNING]
 >
 > - These URLs are for proactive messages only. Avoid hardcoding them. Instead, use `serviceUrl` from the incoming activity or conversation reference. If it's unavailable, use global URLs based on region and cloud.
-> - For any reply to messages, use `serviceURL` from the incoming request. For more information, see [Activity.ServiceUrl](/dotnet/api/microsoft.bot.schema.activity.serviceurl?view=botbuilder-dotnet-stable&preserve-view=true) property.
+> - For any reply to messages, use `serviceUrl` from the incoming request.
 
 You can get the conversation when the app is installed for the first time. After the conversation is created, [get the conversation ID](#get-the-conversation-id). The `conversationId` is available in the conversation update events.
 
@@ -91,34 +91,210 @@ After you get the appropriate address information, you can send your message.
 
 ## Send the message
 
-Now that you have the right address information, you can send your message. If you're using the SDK, you must use the `app.SendAsync()` method and the `conversationId` to make a direct API call. To send your message, set the `conversationParameters`. See the [samples](#samples) section or use one of the samples listed in the [code samples](#code-samples) section.
+Now that you have the right address information, you can send your message. If you're using the SDK, use the app-level send method with the `conversationId`. See the [samples](#samples) section or use one of the samples listed in the [code samples](#code-samples) section.
 
-To continue an existing discussion in a channel or in a chat that supports threading, send a reply in that discussion’s thread. Otherwise, send a new top-level message. For detailed implementation guidance, see [Use threads in channels and one-on-one agent chats](agent-chat-threads.md).
+To continue an existing discussion in a channel or in a chat that supports threading, send a reply in that discussion’s thread. Otherwise, send a new top-level message. For detailed implementation guidance, see [Use threads in channels and one-on-one agent chats](agent-chat-threads.md). The app-level reply method sends an in-thread reply without an incoming activity and never quotes. Starting in Teams SDK 2.3.0, inside a handler in a chat, the context-level reply method already starts a thread under a top-level message by default; see [Choose a reply mode](agent-chat-threads.md#choose-a-reply-mode).
 
-### Understand who blocked, muted, or uninstalled an agent
+### Samples
 
-As a developer, you can create a report to understand which users in your organization have blocked, muted, or uninstalled an agent. This information might help your organization's admins to broadcast org-wide messages or drive app usage.
+The following code shows how to send proactive messages using the Teams SDK (Teams AI Library):
 
-Using Teams, you can send a proactive message to the agent to verify if a user has blocked or uninstalled an agent. If the agent is blocked or uninstalled, Teams returns a `403` response code with a `subCode: MessageWritesBlocked`. This response indicates that the message sent by the agent isn't delivered to the user.
+The installation handlers store the conversation ID but skip the welcome message and onboarding reminder when Teams installs the agent automatically. The .NET examples read `backgroundInstall` from the settings extension properties, and the Python example reads it from `model_extra`, because those SDK settings models don't declare a dedicated property.
 
-The response code is sent on a per-user basis and includes the identity of the user. You can compile the response codes for each user alongside their identity to create a report of all users who have blocked the agent.
+# [C# SDK v2.1](#tab/dotnet)
 
-The following code sample is an example of a 403 response code:
+```csharp
+using System.Collections.Concurrent;
 
-```http
-HTTP/1.1 403 Forbidden
-Cache-Control: no-store, must-revalidate, no-cache
-Pragma: no-cache
-Content-Length: 196
-Content-Type: application/json; charset=utf-8
-Server: Microsoft-HTTPAPI/2.0
-Strict-Transport-Security: max-age=31536000; includeSubDomains
-MS-CV: NXZpLk030UGsuHjPdwyhLw.5.0
-ContextId: tcid=0,server=msgapi-canary-eus2-0,cv=NXZpLk030UGsuHjPdwyhLw.5.0
-Date: Tue, 29 Mar 2022 17:34:33 GMT
+// Replace this dictionary with persistent storage in production.
+var conversations = new ConcurrentDictionary<string, (string ConversationId, Uri? ServiceUrl)>();
 
-{"errorCode":209,"message":"{\n  \"subCode\": \"MessageWritesBlocked\",\n  \"details\": \"Thread is blocked from message writes.\",\n  \"errorCode\": null,\n  \"errorSubCode\": null\n}"}
+// Save the conversation ID and service URL, and schedule a proactive reminder on install
+teams.OnInstall(async (context, cancellationToken) =>
+{
+    conversations[context.Activity.From.AadObjectId!] = (context.Activity.Conversation.Id, context.Activity.ServiceUrl);
+    if (context.Activity.ChannelData?.Settings?.Properties
+        .TryGetValue("backgroundInstall", out var backgroundInstall) == true
+        && backgroundInstall is System.Text.Json.JsonElement
+        {
+            ValueKind: System.Text.Json.JsonValueKind.True
+        })
+    {
+        return;
+    }
+
+    await context.SendAsync("Hi! I am going to remind you to say something to me soon!", cancellationToken);
+    notificationQueue.AddReminder(context.Activity.From.AadObjectId!, SendProactiveAsync, 10_000);
+});
+
+// Send proactive message using the stored destination
+async Task SendProactiveAsync(string userId)
+{
+    if (!conversations.TryGetValue(userId, out var conversation)) return;
+    await teams.SendAsync(
+        conversation.ConversationId,
+        "Hey! It's been a while. How are you?",
+        serviceUrl: conversation.ServiceUrl);
+}
+
 ```
+
+# [C# SDK<2.1(legacy)](#tab/dotnet-legacy)
+
+```csharp
+// Save the conversation ID and schedule a proactive reminder on install
+teams.OnInstall(async (context, cancellationToken) =>
+{
+    context.Storage.Set(context.Activity.From.AadObjectId!, context.Activity.Conversation.Id);
+    if (context.Activity.ChannelData?.Settings?.Properties
+        .TryGetValue("backgroundInstall", out var backgroundInstall) == true
+        && backgroundInstall is System.Text.Json.JsonElement
+        {
+            ValueKind: System.Text.Json.JsonValueKind.True
+        })
+    {
+        return;
+    }
+
+    await context.Send("Hi! I am going to remind you to say something to me soon!", cancellationToken);
+    notificationQueue.AddReminder(context.Activity.From.AadObjectId!, Notifications.SendProactive, 10_000);
+});
+ 
+// Send proactive message using stored conversation ID
+public static class Notifications
+{
+    public static async Task SendProactive(string userId)
+    {
+        var conversationId = (string?)storage.Get(userId);
+        if (conversationId is null) return;
+        await app.Send(conversationId, "Hey! It's been a while. How are you?");
+    }
+}
+
+```
+
+# [TypeScript](#tab/typescript)
+
+```typescript
+// Replace this map with persistent storage in production.
+const myConversationStorage = new Map<string, {
+  conversationId: string;
+  serviceUrl?: string;
+}>();
+
+// Save the conversation ID and service URL on app install
+app.on("install.add", async ({ activity, send }) => {
+  myConversationStorage.set(
+    activity.from.aadObjectId!,
+    {
+      conversationId: activity.conversation.id,
+      serviceUrl: activity.serviceUrl,
+    },
+  );
+  if (activity.channelData?.settings?.backgroundInstall === true) {
+    return;
+  }
+
+  await send("Hi! I am going to remind you to say something to me soon!");
+  notificationQueue.addReminder(
+    activity.from.aadObjectId!,
+    sendProactiveNotification,
+    10_000,
+  );
+});
+
+// Send proactive message using the stored destination
+const sendProactiveNotification = async (userId: string) => {
+  const conversation = myConversationStorage.get(userId);
+  if (!conversation) {
+    return;
+  }
+  const activity = new MessageActivity("Hey! It's been a while. How are you?");
+  await app.send(conversation.conversationId, activity, {
+    serviceUrl: conversation.serviceUrl,
+  });
+};
+```
+
+# [Python](#tab/python)
+
+```python
+# This would be some persistent storage
+storage = dict[str, tuple[str, str | None]]()
+
+# Save the conversation ID and service URL when the app is installed
+@app.on_install_add
+async def handle_install_add(ctx: ActivityContext[InstalledActivity]):
+    storage[ctx.activity.from_.aad_object_id] = (ctx.activity.conversation.id, ctx.activity.service_url)
+    settings = ctx.activity.channel_data.settings if ctx.activity.channel_data else None
+    if settings and (settings.model_extra or {}).get("backgroundInstall") is True:
+        return
+
+    await ctx.send("Hi! I am going to remind you to say something to me soon!")
+    notification_queue.add_reminder(ctx.activity.from_.aad_object_id, send_proactive_notification, 60000)
+
+# Send proactive message using the stored conversation ID and service URL
+async def send_proactive_notification(user_id: str):
+    conversation = storage.get(user_id)
+    if not conversation:
+        return
+    conversation_id, service_url = conversation
+    activity = MessageActivityInput(text="Hey! It's been a while. How are you?")
+    await app.send(conversation_id, activity, service_url=service_url)
+
+```
+
+# [JSON](#tab/json)
+
+```json
+POST /v3/conversations
+{
+  "bot": {
+    "id": "28:10j12ou0d812-2o1098-c1mjojzldxcj-1098028n ",
+    "name": "The Bot"
+  },
+  "members": [
+    {
+      "id": "29:012d20j1cjo20211"
+    }
+  ],
+  "channelData": {
+    "tenant": {
+      "id": "197231joe-1209j01821-012kdjoj"
+    }
+  }
+}
+```
+
+You must supply the user ID and the tenant ID. If the call succeeds, the API returns the following response object:
+
+```json
+{
+  "id": "a:1qhNLqpUtmuI6U35gzjsJn7uRnCkW8NiZALHfN8AMxdbprS1uta2aT-jytfIlsZR3UZeg3TsIONNInBHsdjzj3PtfHuhkxxvS1jZZ61UAbw8fIdXcNSJyTJm7YvHFOgxo"
+}
+```
+
+---
+
+### Per-call service URLs in TypeScript
+
+Use a Teams SDK TypeScript version that supports per-call service URLs. Store the incoming activity's `serviceUrl` with the conversation ID for later proactive messages, then pass the URL in the send or reply options. For thread replies, use the containing chat or channel ID and thread root message ID. See [Use threads in channels and one-on-one agent chats](agent-chat-threads.md#reply-in-a-thread-later).
+
+```typescript
+import { MessageActivity } from '@microsoft/teams.api';
+
+await app.send(conversationId, 'Proactive notification', { serviceUrl });
+await app.reply(chatOrChannelId, rootMessageId, 'Threaded reply', { serviceUrl });
+
+// Update a previously sent message using its activity ID.
+await app.send(conversationId, new MessageActivity('Updated notification').withId(activityId), {
+  serviceUrl,
+});
+```
+
+The URL applies only to that send, update, or reply and leaves the app's configured URL unchanged. If you omit `serviceUrl`, the SDK uses the configured URL. You can pass `agenticIdentity` in the same options object.
+
+Pass the URL on each app-level call that needs it; these methods don't retain incoming service URLs. Context methods (`ctx.send` and `ctx.reply`) use the incoming activity's URL automatically.
 
 ## Best practices for proactive messaging
 
@@ -166,6 +342,31 @@ When using proactive messaging to send scheduled messages to users, verify that 
 
 - What can user do next? Users can take the required action based on the message content.
 
+## Understand who blocked, muted, or uninstalled an agent
+
+As a developer, you can create a report to understand which users in your organization have blocked, muted, or uninstalled an agent. This information might help your organization's admins to broadcast org-wide messages or drive app usage.
+
+Using Teams, you can send a proactive message to the agent to verify if a user has blocked or uninstalled an agent. If the agent is blocked or uninstalled, Teams returns a `403` response code with a `subCode: MessageWritesBlocked`. This response indicates that the message sent by the agent isn't delivered to the user.
+
+The response code is sent on a per-user basis and includes the identity of the user. You can compile the response codes for each user alongside their identity to create a report of all users who have blocked the agent.
+
+The following code sample is an example of a 403 response code:
+
+```http
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store, must-revalidate, no-cache
+Pragma: no-cache
+Content-Length: 196
+Content-Type: application/json; charset=utf-8
+Server: Microsoft-HTTPAPI/2.0
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+MS-CV: NXZpLk030UGsuHjPdwyhLw.5.0
+ContextId: tcid=0,server=msgapi-canary-eus2-0,cv=NXZpLk030UGsuHjPdwyhLw.5.0
+Date: Tue, 29 Mar 2022 17:34:33 GMT
+
+{"errorCode":209,"message":"{\n  \"subCode\": \"MessageWritesBlocked\",\n  \"details\": \"Thread is blocked from message writes.\",\n  \"errorCode\": null,\n  \"errorSubCode\": null\n}"}
+```
+
 ## Proactively install your app using Graph
 
 You can use the Graph API to proactively install your app for your users. Cache the necessary values from the `conversationUpdate` event your app receives upon installation.
@@ -201,174 +402,6 @@ Ensure that you authenticate and have a [bearer token](/azure/bot-service/rest-a
     "id": "{{activityID}}"
   }
   ```
-
-## Samples
-
-The following code shows how to send proactive messages using the Teams SDK (Teams AI Library):
-
-The installation handlers store the conversation ID but skip the welcome message and onboarding reminder when Teams installs the agent automatically. The .NET examples read `backgroundInstall` from the settings extension properties, and the Python example reads it from `model_extra`, because those SDK settings models don't declare a dedicated property.
-
-# [C# SDK v2.1](#tab/dotnet)
-
-```csharp
-// Save the conversation ID and schedule a proactive reminder on install
-teams.OnInstall(async (context, cancellationToken) =>
-{
-    context.Storage.Set(context.Activity.From.AadObjectId!, context.Activity.Conversation.Id);
-    if (context.Activity.ChannelData?.Settings?.Properties
-        .TryGetValue("backgroundInstall", out var backgroundInstall) == true
-        && backgroundInstall is System.Text.Json.JsonElement
-        {
-            ValueKind: System.Text.Json.JsonValueKind.True
-        })
-    {
-        return;
-    }
-
-    await context.SendAsync("Hi! I am going to remind you to say something to me soon!", cancellationToken);
-    notificationQueue.AddReminder(context.Activity.From.AadObjectId!, Notifications.SendProactive, 10_000);
-});
-
-// Send proactive message using stored conversation ID
-public static class Notifications
-{
-    public static async Task SendProactive(string userId)
-    {
-        var conversationId = (string?)storage.Get(userId);
-        if (conversationId is null) return;
-        await app.SendAsync(conversationId, "Hey! It's been a while. How are you?");
-    }
-}
-
-```
-
-# [C# SDK<2.1(legacy)](#tab/dotnet-legacy)
-
-```csharp
-// Save the conversation ID and schedule a proactive reminder on install
-teams.OnInstall(async (context, cancellationToken) =>
-{
-    context.Storage.Set(context.Activity.From.AadObjectId!, context.Activity.Conversation.Id);
-    if (context.Activity.ChannelData?.Settings?.Properties
-        .TryGetValue("backgroundInstall", out var backgroundInstall) == true
-        && backgroundInstall is System.Text.Json.JsonElement
-        {
-            ValueKind: System.Text.Json.JsonValueKind.True
-        })
-    {
-        return;
-    }
-
-    await context.Send("Hi! I am going to remind you to say something to me soon!", cancellationToken);
-    notificationQueue.AddReminder(context.Activity.From.AadObjectId!, Notifications.SendProactive, 10_000);
-});
- 
-// Send proactive message using stored conversation ID
-public static class Notifications
-{
-    public static async Task SendProactive(string userId)
-    {
-        var conversationId = (string?)storage.Get(userId);
-        if (conversationId is null) return;
-        await app.Send(conversationId, "Hey! It's been a while. How are you?");
-    }
-}
-
-```
-
-# [TypeScript](#tab/typescript)
-
-```typescript
-// This would be some persistent storage
-const myConversationIdStorage = new Map<string, string>();
-
-// Save the conversation ID on app install
-app.on("install.add", async ({ activity, send }) => {
-  myConversationIdStorage.set(
-    activity.from.aadObjectId!,
-    activity.conversation.id,
-  );
-  if (activity.channelData?.settings?.backgroundInstall === true) {
-    return;
-  }
-
-  await send("Hi! I am going to remind you to say something to me soon!");
-  notificationQueue.addReminder(
-    activity.from.aadObjectId!,
-    sendProactiveNotification,
-    10_000,
-  );
-});
-
-// Send proactive message using stored conversation ID
-const sendProactiveNotification = async (userId: string) => {
-  const conversationId = myConversationIdStorage.get(userId);
-  if (!conversationId) {
-    return;
-  }
-  const activity = new MessageActivity("Hey! It's been a while. How are you?");
-  await app.send(conversationId, activity);
-};
-```
-
-# [Python](#tab/python)
-
-```python
-# This would be some persistent storage
-storage = dict[str, str]()
-
-# Save the conversation_id when the app is installed
-@app.on_install_add
-async def handle_install_add(ctx: ActivityContext[InstalledActivity]):
-    storage[ctx.activity.from_.aad_object_id] = ctx.activity.conversation.id
-    settings = ctx.activity.channel_data.settings if ctx.activity.channel_data else None
-    if settings and (settings.model_extra or {}).get("backgroundInstall") is True:
-        return
-
-    await ctx.send("Hi! I am going to remind you to say something to me soon!")
-    notification_queue.add_reminder(ctx.activity.from_.aad_object_id, send_proactive_notification, 60000)
-
-# Send proactive message using stored conversation ID
-async def send_proactive_notification(user_id: str):
-    conversation_id = storage.get(user_id, "")
-    if not conversation_id:
-        return
-    activity = MessageActivityInput(text="Hey! It's been a while. How are you?")
-    await app.send(conversation_id, activity)
-
-```
-
-# [JSON](#tab/json)
-
-```json
-POST /v3/conversations
-{
-  "bot": {
-    "id": "28:10j12ou0d812-2o1098-c1mjojzldxcj-1098028n ",
-    "name": "The Bot"
-  },
-  "members": [
-    {
-      "id": "29:012d20j1cjo20211"
-    }
-  ],
-  "channelData": {
-    "tenant": {
-      "id": "197231joe-1209j01821-012kdjoj"
-    }
-  }
-}
-```
-
-You must supply the user ID and the tenant ID. If the call succeeds, the API returns the following response object:
-
-```json
-{
-  "id": "a:1qhNLqpUtmuI6U35gzjsJn7uRnCkW8NiZALHfN8AMxdbprS1uta2aT-jytfIlsZR3UZeg3TsIONNInBHsdjzj3PtfHuhkxxvS1jZZ61UAbw8fIdXcNSJyTJm7YvHFOgxo"
-}
-```
-
----
 
 ## Code samples
 

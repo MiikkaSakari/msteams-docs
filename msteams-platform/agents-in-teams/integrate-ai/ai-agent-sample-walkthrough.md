@@ -3,7 +3,7 @@ title: AI Agent Sample Walkthrough
 description: Create an agent, add a local clarification tool and remote MCP tool servers, stream responses into Teams, and preserve conversation history across turns.
 ms.topic: how-to
 zone_pivot_groups: teams-sdk-languages
-ms.date: 09/26/2026
+ms.date: 12/11/2026
 ---
 
 # AI agent sample walkthrough
@@ -552,6 +552,8 @@ const mcpTools: RunnableToolFunction<Record<string, unknown>>[] = tools.map((too
 ## Running the agent in Teams
 
 Integrate with Teams by forwarding incoming messages to the agent and streaming the response back to the chat interface chunk by chunk.
+
+Starting in Teams SDK 2.3.0, a streamed response to a top-level chat message starts a thread under that message by default, and Adaptive Cards on the final message go in the thread too. To keep the response at the level of the user's message, see [Stream placement in threads](../../bots/streaming-ux.md#stream-placement-in-threads).
 
 ::: zone pivot="teams-sdk-csharp"
 

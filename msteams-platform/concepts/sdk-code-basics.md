@@ -3,7 +3,7 @@ title: Teams SDK Code Basics
 description: Understanding the structure and key components of a Teams SDK application including the Application class, dependency injection, and project organization.
 ms.topic: how-to
 zone_pivot_groups: teams-sdk-languages
-ms.date: 11/11/2026
+ms.date: 12/11/2026
 ---
 
 # Teams SDK Code Basics
@@ -90,6 +90,8 @@ app.Run();
 
 `AddTeamsBotApplication()` registers everything the SDK needs into dependency injection. `UseTeamsBotApplication()` wires it into the ASP.NET Corepipeline and maps the `POST /api/messages` endpoint. From there, you register handlers for the activity types you care about.
 
+`AddTeamsBotApplication()` also takes a delegate that configures `TeamsBotApplicationOptions`, such as where context-level replies are placed in threads ([reply mode](../bots/how-to/conversations/agent-chat-threads.md#choose-a-reply-mode)).
+
 ::: zone-end
 
 ::: zone pivot="teams-sdk-python"
@@ -102,7 +104,7 @@ app = App()
 
 ```
 
-The app configuration includes a variety of options that allow you to customize its behavior, including controlling the underlying server, authentication, and other settings.
+The app configuration includes a variety of options that allow you to customize its behavior, including controlling the underlying server, authentication, where context-level replies are placed in threads ([reply mode](../bots/how-to/conversations/agent-chat-threads.md#choose-a-reply-mode)), and other settings.
 
 ::: zone-end
 
@@ -115,7 +117,7 @@ import { ConsoleLogger } from '@microsoft/teams.common/logging';
 const app = new App();
 ```
 
-The app configuration includes a variety of options that allow you to customize its behavior, including controlling the underlying server, authentication, and other settings.
+The app configuration includes a variety of options that allow you to customize its behavior, including controlling the underlying server, authentication, where context-level replies are placed in threads ([reply mode](../bots/how-to/conversations/agent-chat-threads.md#choose-a-reply-mode)), and other settings.
 
 ::: zone-end
 
@@ -159,7 +161,7 @@ You can also match specific messages with a regular expression — `teams.OnMess
 ```python
 @app.on_message
 async def handle_message(ctx: ActivityContext[MessageActivity]):
-    await ctx.reply(TypingActivityInput())
+    await ctx.send(TypingActivityInput())
 
     if "reply" in ctx.activity.text.lower():
         await ctx.reply("Hello! How can I assist you today?")

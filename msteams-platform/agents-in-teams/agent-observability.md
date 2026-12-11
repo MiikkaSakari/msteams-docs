@@ -3,7 +3,7 @@ title: Observe Agent Activity with Middleware and Logging
 description: Add turn middleware to run cross-cutting logic on every activity your agent receives, and configure the Teams SDK logger to control log level, destination, and verbosity.
 ms.topic: how-to
 zone_pivot_groups: teams-sdk-languages
-ms.date: 10/07/2026
+ms.date: 12/11/2026
 ---
 
 # Observe agent activity with middleware and logging
@@ -101,12 +101,16 @@ builder.Logging.SetMinimumLevel(LogLevel.Debug);
 builder.Services.AddTeamsBotApplication();
 ```
 
-Inside an activity handler, use `context.Log` to emit diagnostics scoped to the current turn:
+Inside an activity handler, log with a standard `ILogger` obtained through dependency injection, such as the web app's logger:
 
 ```csharp
+WebApplication app = builder.Build();
+ILogger logger = app.Logger;
+TeamsBotApplication teams = app.UseTeamsBotApplication();
+
 teams.OnMessage(async (context, cancellationToken) =>
 {
-    context.Log.Debug("Handling message activity.");
+    logger.LogDebug("Handling message activity.");
     await context.SendAsync($"you said \"{context.Activity.Text}\"", cancellationToken);
 });
 ```

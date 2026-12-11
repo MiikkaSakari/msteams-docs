@@ -1,7 +1,7 @@
 ---
 title: Plans and steps for Teams agents
 description: Learn how Teams agents use plans and steps to show structured progress, status updates, and sources while working on a user request.
-ms.date: 11/16/2026
+ms.date: 12/11/2026
 ms.topic: article
 ms.localizationpriority: high
 zone_pivot_groups: teams-sdk-languages
@@ -133,17 +133,34 @@ When an associated user or agent message is deleted, its associated plans are al
 
 The Teams SDK exposes plans through a plan associated with the incoming message. Start a plan with one or more steps, update the steps as work progresses, and complete the plan with a final answer. The plan API is experimental, and its types and methods can change. See [Code samples](#code-samples) for links to end-to-end SDK examples.
 
+When using a plan with streaming, start the plan first and skip informative updates.
+
 ### Plan placement in threads
 
-The prompt and the destination thread are separate. `replyToId` identifies the message the plan answers. A reply-chain binding identifies the one-to-one chat and the root (L1) message for a plan completion posted in a thread reply (L2). For details about L1 and L2, see [agent chat threads](../../bots/how-to/conversations/agent-chat-threads.md).
+The prompt and the destination thread are separate. `replyToId` identifies the message the plan answers. A reply-chain binding identifies the chat and the thread's root message for a plan completion posted in a thread. For details about top-level and in-thread messages, see [agent chat threads](../../bots/how-to/conversations/agent-chat-threads.md).
 
-::: zone pivot="teams-sdk-typescript"
+::: zone pivot="teams-sdk-csharp"
 
-`ctx.plan()` binds the plan to the incoming prompt. When the prompt is in a one-to-one chat thread, completion uses the reply-chain binding. Start, update, stop, and error activities use the conversation route with the prompt ID.
+`Plan.CreateFromContext(context)` binds the plan to the incoming prompt. `plan.CompleteAsync()` posts the completion in a thread: it stays in the prompt's thread, or starts a thread under a top-level prompt, in a chat that supports threading. The app's reply mode doesn't change this. `StartAsync`, `UpdateAsync`, `StopAsync`, and `ErrorAsync` use the conversation route with the prompt ID, so the plan's steps appear at the same level as the prompt. In a channel, the completion uses the conversation route, which already identifies the channel thread. For where threading is available, see [Use threads in channels and one-on-one agent chats](../../bots/how-to/conversations/agent-chat-threads.md).
 
 ::: zone-end
 
-If you want to complete a plan started from an L1 prompt with a final answer in an L2 reply, build a plan completion message and send it through the SDK's reply method. Use the chat ID from `channelData.chat.id` and the original L1 message ID as the thread root. Keep the completion message's `replyToId` and `planInfo` entity unchanged so it remains associated with the original prompt. Creating an L2 reply alone doesn't change where the plan completes.
+::: zone pivot="teams-sdk-typescript"
+
+`ctx.plan()` binds the plan to the incoming prompt. `plan.complete()` posts the completion in a thread: it stays in the prompt's thread, or starts a thread under a top-level prompt, in a chat that supports threading. The app's reply mode doesn't change this. `start`, `update`, `stop`, and `error` use the conversation route with the prompt ID, so the plan's steps appear at the same level as the prompt. In a channel, the completion uses the conversation route, which already identifies the channel thread. For where threading is available, see [Use threads in channels and one-on-one agent chats](../../bots/how-to/conversations/agent-chat-threads.md).
+
+::: zone-end
+
+::: zone pivot="teams-sdk-python"
+
+`ctx.plan()` binds the plan to the incoming prompt. `plan.complete()` posts the completion in a thread: it stays in the prompt's thread, or starts a thread under a top-level prompt, in a chat that supports threading. The app's reply mode doesn't change this. `start`, `update`, `stop`, and `error` use the conversation route with the prompt ID, so the plan's steps appear at the same level as the prompt. In a channel, the completion uses the conversation route, which already identifies the channel thread. For where threading is available, see [Use threads in channels and one-on-one agent chats](../../bots/how-to/conversations/agent-chat-threads.md).
+
+::: zone-end
+
+> [!NOTE]
+> Starting in Teams SDK version 2.3.0, a plan from the context posts its completion in a thread: in the prompt's thread, or in a new thread under a top-level message, in a chat that supports threading. The plan's steps stay at the same level as the prompt.
+
+To post the completion at the top level of the chat instead, construct the plan yourself with the conversation ID and prompt ID and no reply-chain binding, as shown in the following examples. For a prompt that's already in a thread, this moves the completion out of the thread to the top level of the chat. In TypeScript and Python, a plan you construct yourself doesn't raise the app's `activity.sent` event (`activity_sent` in Python); the plan from the context does.
 
 Give every step a unique ID within its plan. Keep the ID stable for the lifetime of that logical step, and don't reuse it for different work. The `version` identifies successive revisions of that step. Increment it by 1 whenever you change its status, title, description, or sources. The service uses the step ID and version to append a new step, replace it with a newer revision, or skip a revision that isn't newer. The version has no other concurrency-control role. A step requires an ID, version, title, and status. Description and sources are optional.
 
@@ -186,13 +203,11 @@ teams.OnMessage(async (context, ct) =>
 });
 ```
 
-To send the final answer as an L2 chat reply instead, replace `await plan.CompleteAsync(answer, ct);` with the following. Here, `chatId` is the incoming `channelData.chat.id`, and `serviceUrl` is the incoming service URL as a `Uri`.
+To send the final answer to the top level of the chat instead, replace `Plan plan = Plan.CreateFromContext(context);` with the following:
 
 ```csharp
-var completion = plan.Completion();
-completion.Text = answer;
-await teams.ReplyAsync(chatId, plan.ReplyToId, completion,
-    serviceUrl: serviceUrl, cancellationToken: ct);
+Plan contextPlan = Plan.CreateFromContext(context);
+Plan plan = new(context.Api, contextPlan.ConversationId, contextPlan.ReplyToId);
 ```
 
 ::: zone-end
@@ -221,12 +236,11 @@ app.on('message', async (ctx) => {
 });
 ```
 
-To send the final answer as an L2 chat reply instead, replace `await plan.complete(answer);` with the following. Here, `chatId` is the incoming `channelData.chat.id`. The app's outbound client must use the incoming service URL.
+To send the final answer to the top level of the chat instead, replace `const plan = ctx.plan();` with the following, and import `Plan` from `@microsoft/teams.apps`:
 
 ```typescript
-const completion = plan.completion();
-completion.text = answer;
-await app.reply(chatId, plan.replyToId, completion);
+const { conversationId, replyToId } = ctx.plan();
+const plan = new Plan({ conversationId, replyToId, apiClient: ctx.api });
 ```
 
 ::: zone-end
@@ -249,16 +263,14 @@ async def handle_message(ctx: ActivityContext[MessageActivity]) -> None:
     await plan.complete(answer)
 ```
 
-To send the final answer as an L2 chat reply instead, replace `await plan.complete(answer)` with the following. Here, `chat_id` is the incoming `channelData.chat.id`.
+To send the final answer to the top level of the chat instead, replace `plan = ctx.plan()` with the following, and import `Plan` from `microsoft_teams.apps`:
 
 ```python
-completion = plan.completion()
-completion.text = answer
-await app.reply(
-    chat_id,
-    plan.reply_to_id,
-    completion,
-    service_url=ctx.activity.service_url,
+context_plan = ctx.plan()
+plan = Plan(
+    conversation_id=context_plan.conversation_id,
+    reply_to_id=context_plan.reply_to_id,
+    api_client=ctx.api,
 )
 ```
 
@@ -270,11 +282,13 @@ Each `continue` request returns `202 Accepted`. If requests overlap, the higher 
 
 Use `plan.complete(answer)` when the complete answer is ready to send as one message. Use response streaming when you want users to receive the answer progressively as it's generated. Both paths provide the same completed-plan user experience. The difference is how the answer is delivered: one message at once or progressively as it is generated. Use only one path for an answer.
 
-When using a plan with response streaming, start the plan first and skip informative updates. Emit the answer text, then attach the plan completion metadata to the final streaming activity with `streamType: "final"`. The SDK sends this activity through the normal Bot activity `POST` path. Don't call `plan.complete()` separately for the same answer. Stopping the plan doesn't stop the response stream. Your application must handle both lifecycles.
+When using a plan with response streaming, start the plan first and skip informative updates. Emit the answer text, then attach the plan completion metadata to the final streaming activity with `streamType: "final"`. Don't call `plan.complete()` separately for the same answer. Stopping the plan doesn't stop the response stream. Your application must handle both lifecycles.
 
 Use `plan.completion()` in TypeScript and Python, or `plan.Completion()` in C#, to create a message bound to the original prompt with plan completion metadata. This helper doesn't send a message or close a stream. The stream must target the same conversation as the plan. In TypeScript and Python, the SDK closes the stream automatically after a normal handler return. In C#, explicitly finalize the writer with the final activity.
 
 In TypeScript and Python, explicitly await `ctx.stream.close()` if you need to handle final-send errors inside the handler or finish one response before starting another.
+
+A plan completed on a stream goes where the stream goes. In a chat, that's a thread by default: the prompt's thread, or a new thread under a top-level prompt. To keep a streamed answer and its plan completion at the top level, emit them on a match-level stream instead of the default stream. For more information, see [Stream placement in threads](../../bots/streaming-ux.md#stream-placement-in-threads).
 
 ::: zone pivot="teams-sdk-csharp"
 
@@ -352,10 +366,10 @@ Before scheduling the work, save the routing metadata required to bind the plan 
 
 - The full conversation ID, including any channel thread suffix.
 - The original prompt activity ID as `replyToId`. Don't substitute the bot's answer ID or a stream ID.
-- For a reply in a one-to-one chat thread, the reply-chain binding with the chat or channel ID and root message ID. Omit `replyChain` for a channel thread or a top-level chat message.
+- For a prompt in a chat, the reply-chain binding with the chat ID (the incoming activity's `channelData.chat.id` field, not the conversation ID) and the thread's root message ID (its `channelData.replyChain.id` field), if the plan has one. The plan from the context has one for both top-level and in-thread chat prompts. Omit `replyChain` for a channel thread, or to complete the plan at the top level of a chat.
 - The service URL and identity information needed to create an authenticated SDK client scoped to the original conversation.
 
-For example, the serialized routing metadata for a one-to-one chat thread can look like this:
+For example, the serialized routing metadata for a plan in a chat can look like this:
 
 ```json
 {
@@ -496,10 +510,16 @@ async function runPlanJob(savedPlan: SavedPlanBinding, apiClient: Client) {
 from typing import Any
 
 from microsoft_teams.api import ApiClient, Step
-from microsoft_teams.apps import Plan, PlanOptions
+from microsoft_teams.apps import Plan, PlanOptions, PlanReplyChain
 
 async def run_plan_job(saved_plan: dict[str, Any], api_client: ApiClient) -> None:
-    options = PlanOptions(**saved_plan, api_client=api_client)
+    reply_chain = saved_plan.get("replyChain")
+    options = PlanOptions(
+        conversation_id=saved_plan["conversationId"],
+        reply_to_id=saved_plan["replyToId"],
+        reply_chain=PlanReplyChain.model_validate(reply_chain) if reply_chain else None,
+        api_client=api_client,
+    )
     plan = Plan(**options)
 
     await plan.start(
@@ -646,15 +666,15 @@ POST /v3/conversations/{conversationId}/activities
 }
 ```
 
-To send the final answer as an L2 chat reply to an L1 prompt, send the same completion payload to the reply-chain endpoint instead:
+To send the final answer as an in-thread chat reply to a top-level prompt, send the same completion payload to the reply-chain endpoint instead:
 
 ```http
 POST /v3/conversations/{chatId}/replyChains/{threadRootId}
 ```
 
-Use the incoming `channelData.chat.id` for `{chatId}` and the original L1 message ID for `{threadRootId}`. URL-encode both IDs. Keep `replyToId` set to the original prompt ID; the route selects the thread, while `replyToId` associates the completion with the plan.
+Use the incoming `channelData.chat.id` for `{chatId}` and the original top-level message ID for `{threadRootId}`. URL-encode both IDs. Keep `replyToId` set to the original prompt ID; the route selects the thread, while `replyToId` associates the completion with the plan.
 
-For a streamed final answer, include `planInfo` with `planType: "complete"` on the final message alongside the final `streamInfo` entity with `streamType: "final"`. Intermediate stream messages don't complete the plan. The SDK sends the final activity through the normal Bot activity `POST` path.
+For a streamed final answer, include `planInfo` with `planType: "complete"` on the final message alongside the final `streamInfo` entity with `streamType: "final"`. Intermediate stream messages don't complete the plan. The SDK sends the final activity where the stream is, so in a chat thread it goes to that thread.
 
 ### Stop a plan or report an error
 

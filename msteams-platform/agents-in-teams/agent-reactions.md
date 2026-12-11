@@ -3,7 +3,7 @@ title: Build Agents that Use Emoji Reactions in Teams Chat
 description: Reactions are emoji markers on messages in Teams chat. Learn how to make an agent that adds, removes, and listens reactions with practical code examples.
 #customer intent: As a Teams agent developer, I want to add emoji reactions to chat messages so that my agent can acknowledge messages without interrupting the conversation.
 ms.localizationpriority: high
-ms.date: 12/02/2026
+ms.date: 12/11/2026
 author: nickwalkmsft
 ms.author: nickwalk
 ms.reviewer: nickwalk
@@ -164,7 +164,7 @@ Reaction operations fail if the target message is deleted or the agent is remove
 
 In one-on-one chats and channels, the agent receives reaction events only for messages it sent, not for messages sent by other participants. The activity's `replyToId` (`ReplyToId` in C#, `reply_to_id` in Python) identifies the reacted message. Reaction data is carried in `reactionsAdded` and `reactionsRemoved` (`ReactionsAdded` and `ReactionsRemoved` in C#, `reactions_added` and `reactions_removed` in Python).
 
-A message sent through the context from a reaction handler is placed relative to the reacted message. In a one-on-one chat, it goes into that message's thread if the reacted message is in-thread. Otherwise, it stays at the top level. See [Context routing and failures](../bots/how-to/conversations/agent-chat-threads.md#context-routing-and-failures).
+If a reaction handler responds with a message through the context, that message is placed relative to the reacted message. In a chat that supports threading, it goes into that message's thread if the reacted message is in-thread. For a top-level reacted message, the send method stays at the top level, while a reply or the default stream starts a thread under that message (Teams SDK 2.3.0 and later). See [How context-level replies are placed](../bots/how-to/conversations/agent-chat-threads.md#how-context-level-replies-are-placed).
 
 ::: zone pivot="teams-sdk-typescript"
 
