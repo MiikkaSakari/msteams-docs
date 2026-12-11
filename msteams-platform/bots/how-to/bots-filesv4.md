@@ -1,7 +1,7 @@
 ---
 title: Send and receive files
 description: Learn how agents send and receive files in Microsoft Teams using Teams SDK and Microsoft Graph.
-ms.date: 12/04/2026
+ms.date: 12/10/2026
 author: nickwalkmsft
 ms.author: nickwalk
 ms.reviewer: nickwalk
@@ -48,7 +48,7 @@ Choose a file API based on the app identity, direction, and conversation scope. 
 | Send or retrieve stored files across conversation scopes | Microsoft Graph |
 | Send a document from a bot in a personal chat | Teams SDK file consent |
 
-The Teams SDK file accessor filters the activity attachment collection and exposes supported documents as lazy incoming-file handles. Agentic users retrieve file bytes through Microsoft Graph with their identity. Traditional bots download and upload files through URLs supplied by Teams and send their own app-only access token with each request. For more information, see [Authenticate bot file requests](#authenticate-bot-file-requests).
+The Teams SDK file accessor filters the activity attachment collection and exposes supported documents as lazy incoming-file handles. Agentic users retrieve file bytes through Microsoft Graph with their identity. Traditional bots download and upload files through URLs supplied by Teams and send their own app-only access token with each request. For downloads, the file accessor sends this token for the bot. For more information, see [Authenticate bot file requests](#authenticate-bot-file-requests).
 
 | Operation | Personal chat | Group chat | Channel | Requirement |
 | --- | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Without `supportsFiles: true`, users can't attach files in a personal chat with 
 
 A bot that receives or sends files also needs:
 
-* An app-only access token on every file request, acquired with the bot's Microsoft App ID (`botId`) and a certificate, federated identity credential, or managed identity rather than a client secret. For more information, see [Authenticate bot file requests](#authenticate-bot-file-requests).
+* A certificate, federated identity credential, or managed identity on the bot's app registration (`botId`) for the file token. A client secret doesn't work for file tokens. With Teams SDK 2.3.0 or later, the file accessor uses this credential to send the token on downloads. For direct HTTP requests, including all uploads, your code sends the token. For more information, see [Authenticate bot file requests](#authenticate-bot-file-requests).
 * Starting January 15, 2027, the `File.ReadSelected.User` RSC permission if it only downloads files, or `File.ReadWriteSelected.User` if it uploads files, under `authorization.permissions.resourceSpecific` in the app manifest. For more information, see [Add the RSC permission to your app manifest](#add-the-rsc-permission-to-your-app-manifest).
 
 You can build and publish a bot that sends and receives files now. Add the RSC permission to its manifest starting January 15, 2027.
@@ -414,7 +414,7 @@ Key APIs and values:
 
 ::: zone-end
 
-For an agentic user, Teams SDK uses the attachment `ContentUrl` and the agentic user's identity to retrieve the file through Microsoft Graph's `/shares` endpoint. For a bot, the SDK uses the short-lived `downloadUrl` supplied in the activity. The file-read APIs shown in this section apply to both routes.
+For an agentic user, Teams SDK uses the attachment `ContentUrl` and the agentic user's identity to retrieve the file through Microsoft Graph's `/shares` endpoint. For a bot, the SDK uses the short-lived `downloadUrl` supplied in the activity and sends the bot's file token with the request. The file-read APIs shown in this section apply to both routes.
 
 ### Conversation scope support
 
@@ -828,6 +828,11 @@ A bot sends its own access token with every file download and upload request. Yo
 
 These requirements apply only to the token your bot uses for file operations. Your bot can keep using its client secret for other calls, such as getting the Bot Framework token.
 
+Every bot needs a supported credential and, starting January 15, 2027, the RSC permission. How the token gets sent depends on how your bot sends file requests:
+
+* **Downloads with Teams SDK 2.3.0 or later**: The SDK gets and sends the token. See [Download files with the Teams SDK](#download-files-with-the-teams-sdk).
+* **Direct HTTP requests to `downloadUrl` or `uploadUrl`, including all uploads**: Your code gets and sends the token. See [Send direct HTTP requests to file URLs](#send-direct-http-requests-to-file-urls).
+
 ### Choose a credential for the file token
 
 The following table shows which credentials can acquire the file token:
@@ -844,11 +849,69 @@ The following table shows which credentials can acquire the file token:
 
 Acquire the token with the bot's Microsoft App ID, the `bots[].botId` value in the app manifest. Don't use a separate single sign-on (SSO) app registration.
 
-The credential stays on the bot's app registration in its home tenant. Until March 1, 2027, a multi-tenant bot might not have a service principal in every tenant where it's used, and token requests in those tenants fail. Until then, keep the [fallback for URLs that have a `tempauth` parameter](#acquire-the-token-and-send-the-authorization-header) in place so file requests in those tenants keep working.
+The credential stays on the bot's app registration in its home tenant. Until March 1, 2027, a multi-tenant bot might not have a service principal in every tenant where it's used, and token requests in those tenants fail. Until then, keep the [fallback for URLs that have a `tempauth` parameter](#acquire-the-token-and-send-the-authorization-header) in place so file requests in those tenants keep working. The Teams SDK does this for downloads.
 
 For more information about configuring credentials, see [Microsoft identity platform certificate credentials](/entra/identity-platform/certificate-credentials) and [Add and manage application credentials in Microsoft Entra ID](/entra/identity-platform/how-to-add-credentials).
 
-### Resolve the tenant for file tokens
+### Download files with the Teams SDK
+
+Starting with Teams SDK 2.3.0, the file accessor's `download()` method handles the file token. It resolves the tenant, gets the token, and sends it with the request. You still configure:
+
+* **A credential for the file token**, as described in this section.
+* **The RSC permission**, starting January 15, 2027. See [Add the RSC permission to your app manifest](#add-the-rsc-permission-to-your-app-manifest).
+
+If your bot authenticates with a managed identity and has no client secret, its credential already works for file tokens. If your bot uses a client secret, keep it and add a certificate or federated identity credential (FIC). The SDK uses the added credential only for file tokens, and keeps using the client secret for everything else.
+
+::: zone pivot="teams-sdk-csharp"
+
+In *appsettings.json*, add an entry to `AzureAd:ClientCredentials` after your `ClientSecret` entry. For example, with FIC through a user-assigned managed identity:
+
+```json
+{
+  "AzureAd": {
+    "ClientId": "<bot app ID>",
+    "TenantId": "<tenant ID>",
+    "ClientCredentials": [
+      {
+        "SourceType": "ClientSecret",
+        "ClientSecret": "<client secret>"
+      },
+      {
+        "SourceType": "SignedAssertionFromManagedIdentity",
+        "ManagedIdentityClientId": "<managed identity client ID>"
+      }
+    ]
+  }
+}
+```
+
+For a system-assigned managed identity, leave out `ManagedIdentityClientId`. For a certificate, add a certificate entry instead. A `Path` entry can point to a PEM or PFX file. See [Use certificates with Microsoft.Identity.Web](/entra/msidweb/authentication/certificates).
+
+If your settings are in the `Teams` configuration section, move them to `AzureAd`. The `Teams` section holds only a client secret.
+
+::: zone-end
+
+::: zone pivot="teams-sdk-typescript,teams-sdk-python"
+
+Keep `CLIENT_ID`, `CLIENT_SECRET`, and `TENANT_ID`, and add one of these:
+
+| Credential | Settings to add |
+| --- | --- |
+| FIC, system-assigned managed identity | `MANAGED_IDENTITY_CLIENT_ID=system` |
+| FIC, user-assigned managed identity | `MANAGED_IDENTITY_CLIENT_ID=<managed identity client ID>` |
+| Certificate | `CLIENT_CERTIFICATE_PATH`: Path to a PEM or PFX file. The file must contain the certificate and its matching RSA private key.<br>Or `CLIENT_CERTIFICATE_BASE64`: A base64-encoded PFX file, instead of a path.<br>`CLIENT_CERTIFICATE_PASSWORD`: Required only if the file is encrypted. |
+
+If you set both `MANAGED_IDENTITY_CLIENT_ID` and a certificate, file tokens use the managed identity. In TypeScript, a PFX file also needs the `node-forge` package. For other credential settings, see [Configure the agent runtime](../../agents-in-teams/configure-agent-runtime-authentication.md#configure-the-agent-runtime).
+
+::: zone-end
+
+The SDK handles downloads only. Uploads always use direct HTTP requests. If your bot uploads files, see [Send direct HTTP requests to file URLs](#send-direct-http-requests-to-file-urls).
+
+### Send direct HTTP requests to file URLs
+
+If your bot sends requests to `downloadUrl` or `uploadUrl` with its own HTTP code, including every upload, get the file token and send it yourself.
+
+#### Resolve the tenant for file tokens
 
 Request the file token for the tenant ID provided with the file:
 
@@ -859,7 +922,7 @@ Request the file token for the tenant ID provided with the file:
 
 The file's tenant ID identifies the tenant context to use when requesting authentication for the file operation. If your bot always uses the activity tenant ID, it can select the wrong tenant context when the file belongs to a different tenant.
 
-### Acquire the token and send the authorization header
+#### Acquire the token and send the authorization header
 
 For each download or upload request:
 
@@ -931,7 +994,7 @@ Publish the updated manifest worldwide by March 1, 2027. Users or admins might b
 
 ## Handle errors
 
-Handle known SDK file errors separately from transport and service failures. For agentic users, handle credential and Graph access errors first because file retrieval depends on the agentic identity and consented blueprint permissions. Both errors identify the identity involved in the read rather than reporting the file as missing. The expired URL error applies only to bots that download from a `downloadUrl`.
+Handle known SDK file errors separately from transport and service failures. For agentic users, handle credential and Graph access errors first because file retrieval depends on the agentic identity and consented blueprint permissions. Both errors identify the identity involved in the read rather than reporting the file as missing. The expired URL, file token, and download errors apply only to bots that download from a `downloadUrl`.
 
 For URLs without a `tempauth` query parameter, bot file upload and download return HTTP 401 if the request doesn't include an access token, the token was acquired with a client secret, or the token was requested for the wrong tenant. Handle a missing tenant ID by falling back to the activity tenant ID, treat authentication failures as configuration issues to investigate, and show users a clear message instead of a broken file experience. For more information, see [Authenticate bot file requests](#authenticate-bot-file-requests).
 
@@ -945,17 +1008,51 @@ For an agentic user, a file selected from OneDrive or SharePoint in a non-privat
 | HTTP 401 | `FileAccessException` | Microsoft Graph or the `downloadUrl` host rejected the token used to retrieve the file. | Agentic users: refresh or correct the token.<br>Bots: verify the token credential and tenant. See [Authenticate bot file requests](#authenticate-bot-file-requests). |
 | HTTP 403 | `FileAccessException` | The identity lacks consent or access to the requested item. | Verify consent, sharing, blueprint permissions, and item access. |
 | Not applicable | `FileUrlExpiredException` | The bot's `downloadUrl` expired before retrieval or re-read. | Ask the user to attach the file again. Download once and reuse `DownloadedFile`. |
+| Not applicable | `FileSharePointTokenException` | The bot couldn't get a file token, so the SDK didn't send the request. `Reason` is `NoCredential`, `CredentialFailed`, `ClientSecretToken`, or `UnexpectedActivity`. | Fix the file token credential. See [Download files with the Teams SDK](#download-files-with-the-teams-sdk).<br>`CredentialFailed`: check `InnerException`. A common cause is that the bot has no service principal in the file's tenant.<br>Attaching the file again won't help. |
+| Any HTTP error other than 401 or 403 | `FileDownloadException` | The bot's `downloadUrl` returned an error. `Reason` is `NotFound`, `Throttled`, or `Failed`. It isn't a `FileException`. | `NotFound`: the file may have been deleted or moved.<br>`Throttled`: retry after `RetryAfter`.<br>`Failed`: retry according to service guidance. |
 | Not applicable | `FileScopeNotSupportedException` | The high-level file API received a conversation scope unsupported for the calling identity. Agentic users support personal chats, group chats, and channels; traditional bots receive files only in personal chats. | Verify the calling identity and [conversation scope support](#conversation-scope-support), or retrieve the stored file directly through Microsoft Graph. |
 | Not applicable | `FileException` | A known SDK file operation failed for another reason. | Show a general user message and log sanitized diagnostics. |
-| HTTP 5xx | Transport or service error | Microsoft Graph or storage service couldn't complete the request. | Retry according to service guidance and preserve the original exception. |
+| Any other HTTP error, or a network error | Transport or service error | Microsoft Graph couldn't complete an agentic user's request, or the network failed. | Retry according to service guidance and preserve the original exception. |
 
-A `403` can represent missing consent, missing item access, or a nonexistent item. The SDK doesn't expose a separate file-not-found error for these responses.
+For an agentic user, a `403` can represent missing consent, missing item access, or a nonexistent item. For a bot, a `404` from the `downloadUrl` raises `FileDownloadException` with reason `NotFound`.
+
+The SDK doesn't retry downloads. This helper retries a throttled download, or a failed one with a 5xx status, up to three times. It waits for `Retry-After` when it's given in seconds, and doesn't retry if the wait is over 10 seconds, because the download URL is short-lived.
+
+```csharp
+static async Task<DownloadedFile> DownloadWithRetryAsync(
+    IncomingFile file,
+    CancellationToken cancellationToken)
+{
+    const int maxAttempts = 3;
+    for (int attempt = 1; ; attempt++)
+    {
+        try
+        {
+            return await file.DownloadAsync(cancellationToken);
+        }
+        catch (FileDownloadException error)
+            when (attempt < maxAttempts && TryGetRetryDelay(error, attempt, out TimeSpan delay))
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+    }
+}
+
+static bool TryGetRetryDelay(FileDownloadException error, int attempt, out TimeSpan delay)
+{
+    bool retryable = error.Reason == FileDownloadReason.Throttled
+        || (error.Reason == FileDownloadReason.Failed && error.Status >= 500);
+    int seconds = int.TryParse(error.RetryAfter, out int retryAfter) ? retryAfter : attempt * 2;
+    delay = TimeSpan.FromSeconds(seconds);
+    return retryable && seconds <= 10;
+}
+```
 
 ```csharp
 try
 {
     DownloadedFile downloaded =
-        await file.DownloadAsync(cancellationToken);
+        await DownloadWithRetryAsync(file, cancellationToken);
 }
 catch (FileCredentialException)
 {
@@ -974,6 +1071,28 @@ catch (FileUrlExpiredException)
     await context.ReplyAsync(
         "That file link expired. Attach the file again.",
         cancellationToken);
+}
+catch (FileSharePointTokenException error)
+{
+    var message = error.Reason switch
+    {
+        FileSharePointTokenReason.NoCredential or FileSharePointTokenReason.ClientSecretToken =>
+            "I'm not set up to download files.",
+        FileSharePointTokenReason.UnexpectedActivity =>
+            "I can only download files attached in Teams.",
+        _ => "I couldn't get access to this file.",
+    };
+    await context.ReplyAsync(message, cancellationToken);
+}
+catch (FileDownloadException error)
+{
+    var message = error.Reason switch
+    {
+        FileDownloadReason.NotFound => "I couldn't find that file. It may have been deleted or moved.",
+        FileDownloadReason.Throttled => "The file service is busy. Try again in a few minutes.",
+        _ => "I couldn't download that file. Try again later.",
+    };
+    await context.ReplyAsync(message, cancellationToken);
 }
 catch (FileScopeNotSupportedException)
 {
@@ -994,6 +1113,8 @@ Key types and values:
 * `FileCredentialException`: Handle missing agentic-user Graph credential configuration.
 * `FileAccessException.Status`: Distinguish rejected tokens from denied access.
 * `FileUrlExpiredException`: Handle an expired `downloadUrl`.
+* `FileSharePointTokenException.Reason`: Why the bot couldn't get a file token: no supported credential, a client-secret token, a failed token request, or an activity that didn't come from Teams.
+* `FileDownloadException.Reason`: Why a download request failed: the file wasn't found, the request was throttled, or another error status. `RetryAfter` holds the `Retry-After` header, in seconds or as an HTTP date.
 * `FileScopeNotSupportedException`: Handle a conversation scope unsupported for the calling identity.
 * `FileException`: Provide fallback handling for known SDK failures.
 
@@ -1006,13 +1127,43 @@ Key types and values:
 | Not applicable | `FileCredentialError` | No Graph credential is available for agentic-user file retrieval. | Verify blueprint permissions, administrator consent, and credential configuration. |
 | HTTP 401 or 403 | `FileAccessError` | Microsoft Graph or the `downloadUrl` host rejected the token or denied item access. | Inspect `status`, then verify the token, consent, sharing, and item access. For bots, see [Authenticate bot file requests](#authenticate-bot-file-requests). |
 | Not applicable | `FileUrlExpiredError` | The bot's `downloadUrl` expired before retrieval or re-read. | Ask the user to attach the file again. Download once and reuse the downloaded file. |
+| Not applicable | `FileSharePointTokenError` | The bot couldn't get a file token, so the SDK didn't send the request. `reason` is `noCredential`, `credentialFailed`, `clientSecretToken`, or `unexpectedActivity`. | Fix the file token credential. See [Download files with the Teams SDK](#download-files-with-the-teams-sdk).<br>`credentialFailed`: check `cause`. A common cause is that the bot has no service principal in the file's tenant.<br>Attaching the file again won't help. |
+| Any HTTP error other than 401 or 403 | `FileDownloadError` | The bot's `downloadUrl` returned an error. `reason` is `notFound`, `throttled`, or `failed`. It isn't a `FileError`. | `notFound`: the file may have been deleted or moved.<br>`throttled`: retry after `retryAfter`.<br>`failed`: retry according to service guidance. |
 | Not applicable | `FileScopeNotSupportedError` | The high-level API received a conversation scope unsupported for the calling identity. Agentic users support personal chats, group chats, and channels; traditional bots receive files only in personal chats. | Verify the calling identity and [conversation scope support](#conversation-scope-support), or retrieve the stored file directly through Microsoft Graph. |
 | Not applicable | `FileError` | A known SDK file operation failed for another reason. | Show a general user message and log sanitized diagnostics. |
-| HTTP 5xx | Transport or service error | Microsoft Graph or storage couldn't complete the request. | Retry according to service guidance and preserve the original error. |
+| Any other HTTP error, or a network error | Transport or service error | Microsoft Graph couldn't complete an agentic user's request, or the network failed. | Retry according to service guidance and preserve the original error. |
+
+The SDK doesn't retry downloads. This helper retries a throttled download, or a failed one with a 5xx status, up to three times. It waits for `Retry-After` when it's given in seconds, and doesn't retry if the wait is over 10 seconds, because the download URL is short-lived.
+
+```typescript
+async function downloadWithRetry(file: IIncomingFile) {
+  const maxAttempts = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await file.download();
+    } catch (error) {
+      const delay = attempt < maxAttempts ? retryDelaySeconds(error, attempt) : undefined;
+      if (delay === undefined) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+    }
+  }
+}
+
+function retryDelaySeconds(error: unknown, attempt: number): number | undefined {
+  if (!(error instanceof FileDownloadError)) {
+    return undefined;
+  }
+  const retryable = error.reason === 'throttled' || (error.reason === 'failed' && error.status >= 500);
+  const seconds = /^\d+$/.test(error.retryAfter ?? '') ? Number(error.retryAfter) : attempt * 2;
+  return retryable && seconds <= 10 ? seconds : undefined;
+}
+```
 
 ```typescript
 try {
-  const downloaded = await file.download();
+  const downloaded = await downloadWithRetry(file);
 } catch (error) {
   if (error instanceof FileCredentialError) {
     await send("The agent isn't configured to access this file.");
@@ -1020,6 +1171,22 @@ try {
     await send(`The storage service denied access (${error.status}).`);
   } else if (error instanceof FileUrlExpiredError) {
     await send('That file link expired. Attach the file again.');
+  } else if (error instanceof FileSharePointTokenError) {
+    if (error.reason === 'noCredential' || error.reason === 'clientSecretToken') {
+      await send("I'm not set up to download files.");
+    } else if (error.reason === 'unexpectedActivity') {
+      await send('I can only download files attached in Teams.');
+    } else {
+      await send("I couldn't get access to this file.");
+    }
+  } else if (error instanceof FileDownloadError) {
+    if (error.reason === 'notFound') {
+      await send("I couldn't find that file. It may have been deleted or moved.");
+    } else if (error.reason === 'throttled') {
+      await send('The file service is busy. Try again in a few minutes.');
+    } else {
+      await send("I couldn't download that file. Try again later.");
+    }
   } else if (error instanceof FileScopeNotSupportedError) {
     await send("File download isn't supported in this conversation.");
   } else if (error instanceof FileError) {
@@ -1035,6 +1202,8 @@ Key types and values:
 * `FileCredentialError`: Handle missing agentic-user Graph credentials.
 * `FileAccessError.status`: Distinguish rejected tokens from denied access.
 * `FileUrlExpiredError`: Handle an expired `downloadUrl`.
+* `FileSharePointTokenError.reason`: Why the bot couldn't get a file token: no supported credential, a client-secret token, a failed token request, or an activity that didn't come from Teams.
+* `FileDownloadError.reason`: Why a download request failed: the file wasn't found, the request was throttled, or another error status. `retryAfter` holds the `Retry-After` header, in seconds or as an HTTP date.
 * `FileScopeNotSupportedError`: Handle unsupported conversation scopes.
 * `FileError`: Provide fallback handling for known SDK failures.
 
@@ -1047,13 +1216,38 @@ Key types and values:
 | Not applicable | `FileCredentialError` | No Graph credential is available for agentic-user file retrieval. | Verify blueprint permissions, administrator consent, and credential configuration. |
 | HTTP 401 or 403 | `FileAccessError` | Microsoft Graph or the `downloadUrl` host rejected the token or denied item access. | Inspect `status`, then verify the token, consent, sharing, and item access. For bots, see [Authenticate bot file requests](#authenticate-bot-file-requests). |
 | Not applicable | `FileUrlExpiredError` | The bot's `downloadUrl` expired before retrieval or re-read. | Ask the user to attach the file again. Download once and reuse the downloaded file. |
+| Not applicable | `FileSharePointTokenError` | The bot couldn't get a file token, so the SDK didn't send the request. `reason` is `no_credential`, `credential_failed`, `client_secret_token`, or `unexpected_activity`. | Fix the file token credential. See [Download files with the Teams SDK](#download-files-with-the-teams-sdk).<br>`credential_failed`: check `__cause__`. A common cause is that the bot has no service principal in the file's tenant.<br>Attaching the file again won't help. |
+| Any HTTP error other than 401 or 403 | `FileDownloadError` | The bot's `downloadUrl` returned an error. `reason` is `not_found`, `throttled`, or `failed`. It isn't a `FileError`. | `not_found`: the file may have been deleted or moved.<br>`throttled`: retry after `retry_after`.<br>`failed`: retry according to service guidance. |
 | Not applicable | `FileScopeNotSupportedError` | The high-level API received a conversation scope unsupported for the calling identity. Agentic users support personal chats, group chats, and channels; traditional bots receive files only in personal chats. | Verify the calling identity and [conversation scope support](#conversation-scope-support), or retrieve the stored file directly through Microsoft Graph. |
 | Not applicable | `FileError` | A known SDK file operation failed for another reason. | Show a general user message and log sanitized diagnostics. |
-| HTTP 5xx | Transport or service error | Microsoft Graph or storage couldn't complete the request. | Retry according to service guidance and preserve the original error. |
+| Any other HTTP error, or a network error | Transport or service error | Microsoft Graph couldn't complete an agentic user's request, or the network failed. | Retry according to service guidance and preserve the original error. |
+
+The SDK doesn't retry downloads. This helper retries a throttled download, or a failed one with a 5xx status, up to three times. It waits for `Retry-After` when it's given in seconds, and doesn't retry if the wait is over 10 seconds, because the download URL is short-lived. It needs `import asyncio` and `Optional` from `typing`.
+
+```python
+async def download_with_retry(file: IncomingFile) -> DownloadedFile:
+    max_attempts = 3
+    attempt = 1
+    while True:
+        try:
+            return await file.download()
+        except FileDownloadError as error:
+            delay = retry_delay_seconds(error, attempt)
+            if attempt == max_attempts or delay is None:
+                raise
+            await asyncio.sleep(delay)
+        attempt += 1
+
+
+def retry_delay_seconds(error: FileDownloadError, attempt: int) -> Optional[int]:
+    retryable = error.reason == "throttled" or (error.reason == "failed" and error.status >= 500)
+    seconds = int(error.retry_after) if (error.retry_after or "").isdigit() else attempt * 2
+    return seconds if retryable and seconds <= 10 else None
+```
 
 ```python
 try:
-    downloaded = await file.download()
+    downloaded = await download_with_retry(file)
 except FileCredentialError:
     await ctx.reply("The agent isn't configured to access this file.")
 except FileAccessError as error:
@@ -1062,6 +1256,20 @@ except FileAccessError as error:
     )
 except FileUrlExpiredError:
     await ctx.reply("That file link expired. Attach the file again.")
+except FileSharePointTokenError as error:
+    if error.reason in ("no_credential", "client_secret_token"):
+        await ctx.reply("I'm not set up to download files.")
+    elif error.reason == "unexpected_activity":
+        await ctx.reply("I can only download files attached in Teams.")
+    else:
+        await ctx.reply("I couldn't get access to this file.")
+except FileDownloadError as error:
+    if error.reason == "not_found":
+        await ctx.reply("I couldn't find that file. It may have been deleted or moved.")
+    elif error.reason == "throttled":
+        await ctx.reply("The file service is busy. Try again in a few minutes.")
+    else:
+        await ctx.reply("I couldn't download that file. Try again later.")
 except FileScopeNotSupportedError:
     await ctx.reply(
         "File download isn't supported in this conversation."
@@ -1075,6 +1283,8 @@ Key types and values:
 * `FileCredentialError`: Handle missing agentic-user Graph credentials.
 * `FileAccessError.status`: Distinguish rejected tokens from denied access.
 * `FileUrlExpiredError`: Handle an expired `downloadUrl`.
+* `FileSharePointTokenError.reason`: Why the bot couldn't get a file token: no supported credential, a client-secret token, a failed token request, or an activity that didn't come from Teams.
+* `FileDownloadError.reason`: Why a download request failed: the file wasn't found, the request was throttled, or another error status. `retry_after` holds the `Retry-After` header, in seconds or as an HTTP date.
 * `FileScopeNotSupportedError`: Handle unsupported conversation scopes.
 * `FileError`: Provide fallback handling for known SDK failures.
 
@@ -1082,7 +1292,7 @@ Key types and values:
 
 ## Update an existing bot to authenticate file requests
 
-Microsoft has changed the implementation and app manifest requirements for bots that download or upload files in Teams. If your bot uses `downloadUrl` or `uploadUrl`, you must update it by **March 1, 2027** to keep file operations working after that date.
+Microsoft has changed the implementation and app manifest requirements for bots that download or upload files in Teams. If your bot uses `downloadUrl` or `uploadUrl`, directly or through the Teams SDK file accessor, you must update it by **March 1, 2027** to keep file operations working after that date.
 
 Your bot needs the following changes, which can be made and deployed separately:
 
@@ -1091,11 +1301,26 @@ Your bot needs the following changes, which can be made and deployed separately:
 
 | Date | What changes | What to do |
 | --- | --- | --- |
-| Now | `downloadUrl` and `uploadUrl` values have a `tempauth` query parameter and work with or without an access token. | [Update your bot to send an access token on file requests](#changes-to-make-now). |
+| Now | `downloadUrl` and `uploadUrl` values have a `tempauth` query parameter and work with or without an access token. | [Make the code changes](#changes-to-make-now).<br>SDK downloads: update to Teams SDK 2.3.0 or later.<br>Direct HTTP requests: send an access token. |
 | January 15, 2027 | The `File.ReadSelected.User` and `File.ReadWriteSelected.User` RSC permissions become available for use in app manifests. | [Add the permission to your app manifest and publish it](#changes-to-make-starting-january-15-2027). |
 | March 1, 2027 | `downloadUrl` and `uploadUrl` values don't have a `tempauth` query parameter and return HTTP 401 unless the request includes an access token. | Have both changes deployed and your updated manifest published worldwide. |
 
 ### Changes to make now
+
+#### If your bot downloads files with the Teams SDK
+
+1. **Update the Teams SDK** to version 2.3.0 or later.
+1. **Configure the file token credential.** See [Download files with the Teams SDK](#download-files-with-the-teams-sdk).
+1. **Handle the new errors.** `FileSharePointTokenError` and `FileDownloadError` are new. Code that catches `FileUrlExpiredError` keeps working. See [Handle errors](#handle-errors).
+1. **Validate file download.** Confirm that downloads send a token, not only that they succeed. A download can succeed through the `tempauth` fallback even if the credential is wrong. The SDK's debug log says when it sends a download without a token.
+
+Starting January 15, 2027, also make the [manifest changes](#changes-to-make-starting-january-15-2027).
+
+Uploads always use direct HTTP requests. If your bot uploads files, also follow the next section for uploads.
+
+#### If your bot sends direct HTTP requests to file URLs
+
+Make these changes:
 
 1. **Set up a credential for the file token.** Acquire the file token with the bot's Microsoft App ID (`bots[].botId`), not a separate SSO app. If the bot uses a client secret, add a certificate or FIC to its app registration, or move to managed identity. You can keep the client secret for other calls, such as getting the Bot Framework token. See [Choose a credential for the file token](#choose-a-credential-for-the-file-token).
 1. **Update tenant resolution logic.** Use `attachment.content.tenantId` for downloads and `activity.value.uploadInfo.tenantId` for uploads, falling back to the activity tenant ID only when the field is missing. See [Resolve the tenant for file tokens](#resolve-the-tenant-for-file-tokens).
