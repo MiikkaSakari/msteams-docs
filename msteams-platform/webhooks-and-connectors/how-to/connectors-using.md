@@ -5,7 +5,7 @@ description: Create actionable messages, send message through Incoming Webhook, 
 ms.topic: how-to
 ms.localizationpriority: high
 ms.owner: hantony
-ms.date: 12/09/2022
+ms.date: 12/11/2026
 ---
 
 # Create and send messages
@@ -46,15 +46,19 @@ For more information on connector card actions, see [Actions](/outlook/actionabl
 > * Specifying `compact` for the `style` property in Microsoft Teams is the same as specifying `normal` for the `style` property in Microsoft Outlook.
 > * For the HttpPOST action, the bearer token is included with the requests. This token includes the Microsoft Entra identity of the Microsoft 365 user who took the action.
 
-## Send a message through Incoming Webhook or connector for Microsoft 365 Groups
+## Send a message through a Workflows webhook
 
-To send a message through your Incoming Webhook or connector for Microsoft 365 Groups, post a JSON payload to the webhook URL. This payload must be in the form of a [connector card for Microsoft 365 Groups](~/task-modules-and-cards/cards/cards-reference.md#connector-card-for-microsoft-365-groups).
+Office 365 Connectors in Teams, including connector-based Incoming Webhooks, were retired in May 2026. To post a message to a chat or channel from an external service, use a Workflows webhook.
 
-You can also use this JSON to create cards containing rich inputs, such as text entry, multiselect, or selecting date and time. The code that generates the card and posts it to the webhook URL can run on any hosted service. These cards are defined as part of actionable messages and are also supported in [cards](~/task-modules-and-cards/what-are-cards.md) used in Teams bots and message extensions.
+1. In the Workflows app, set up a workflow from a webhook template, or create one with the **When a Teams webhook request is received** trigger. For steps, see [Send messages in Teams using incoming webhooks](https://support.microsoft.com/en-us/workflows/send-messages-in-teams-using-incoming-webhooks).
+1. Copy the webhook URL from the workflow's details page.
+1. Post a JSON payload to the webhook URL.
 
-### Example of connector message
+Workflows webhooks support Adaptive Card and MessageCard payloads. MessageCard payloads render content but don't support interactive HTTP POST action buttons. For interactive cards, use [Adaptive Cards](~/task-modules-and-cards/cards/cards-reference.md#adaptive-card) and configure the workflow to handle card responses.
 
-An example of connector message is as follows:
+### Example of a MessageCard payload
+
+The following MessageCard payload can be posted through a Workflows webhook. MessageCard payloads render content but don't support interactive HTTP POST action buttons. For interactive cards, use Adaptive Cards and configure the workflow to handle card responses.
 
 ```json
 {
@@ -77,72 +81,9 @@ An example of connector message is as follows:
             "value": "Not started"
         }],
         "markdown": true
-    }],
-    "potentialAction": [{
-        "@type": "ActionCard",
-        "name": "Add a comment",
-        "inputs": [{
-            "@type": "TextInput",
-            "id": "comment",
-            "isMultiline": false,
-            "title": "Add a comment here for this task"
-        }],
-        "actions": [{
-            "@type": "HttpPOST",
-            "name": "Add comment",
-            "target": "https://learn.microsoft.com/outlook/actionable-messages"
-        }]
-    }, {
-        "@type": "ActionCard",
-        "name": "Set due date",
-        "inputs": [{
-            "@type": "DateInput",
-            "id": "dueDate",
-            "title": "Enter a due date for this task"
-        }],
-        "actions": [{
-            "@type": "HttpPOST",
-            "name": "Save",
-            "target": "https://learn.microsoft.com/outlook/actionable-messages"
-        }]
-    }, {
-        "@type": "OpenUri",
-        "name": "Learn More",
-        "targets": [{
-            "os": "default",
-            "uri": "https://learn.microsoft.com/outlook/actionable-messages"
-        }]
-    }, {
-        "@type": "ActionCard",
-        "name": "Change status",
-        "inputs": [{
-            "@type": "MultichoiceInput",
-            "id": "list",
-            "title": "Select a status",
-            "isMultiSelect": "false",
-            "choices": [{
-                "display": "In Progress",
-                "value": "1"
-            }, {
-                "display": "Active",
-                "value": "2"
-            }, {
-                "display": "Closed",
-                "value": "3"
-            }]
-        }],
-        "actions": [{
-            "@type": "HttpPOST",
-            "name": "Save",
-            "target": "https://learn.microsoft.com/outlook/actionable-messages"
-        }]
     }]
 }
 ```
-
-The following image is an example of the connector message card in a channel:
-
-:::image type="content" source="../../assets/images/connectorcard.png" alt-text="Screenshot shows an example of a connector card in a channel.":::
 
 ## Send messages using cURL and PowerShell
 
@@ -273,7 +214,7 @@ The properties for Adaptive Card JSON file are as follows:
     1. Paste the JSON file in the body of the request and view the Adaptive Card message in Teams.
 
 > [!TIP]
-> Use Adaptive Card [code samples and templates](https://adaptivecards.io/samples) to test the body of POST request.
+> To test your card, build and validate it in the [Adaptive Card Designer](https://adaptivecards.microsoft.com/designer), then send it with an HTTP client such as Postman: post the JSON as the request body to your Workflows webhook URL, and check the card in Teams.
 
 ## Rate limiting for connectors
 
