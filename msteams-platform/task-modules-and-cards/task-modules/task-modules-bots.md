@@ -8,11 +8,11 @@ ms.date: 12/11/2026
 
 # Use dialogs with bots
 
-Invoke dialogs (referred as task modules in TeamsJS v1.x) from Microsoft Teams bots using `TaskFetchAction` buttons on Adaptive Cards. Dialogs provide a focused interaction by opening a pop-up window for the user, making them ideal for complex forms or multi-step workflows.
+Invoke dialogs (referred as task modules in TeamsJS v1.x) from Microsoft Teams bots using `Action.Submit` buttons on Adaptive Cards with `data.msteams.type` set to `task/fetch`. Dialogs provide a focused interaction by opening a pop-up window for the user, making them ideal for complex forms or multi-step workflows.
 
 There are two ways of invoking dialogs:
 
-* A new invoke message `task/fetch`: Using the [`Action.Execute`](~/task-modules-and-cards/cards/cards-actions.md#actionexecute) card action for Adaptive Cards with `task/fetch`, either an HTML or Adaptive Card-based dialog is fetched dynamically from your bot.
+* An invoke message `task/fetch`: Use an Adaptive Card button that triggers `task/fetch` to fetch either an HTML or Adaptive Card-based dialog dynamically from your bot. In TypeScript, use `SubmitAction` with `TaskFetchSubmitActionData` as its `data.msteams` value.
 * Deep link URLs: Using the [deep link syntax for dialogs](../../concepts/build-and-test/deep-link-application.md#deep-link-to-open-a-dialog), you can use the [`Action.OpenUrl`](~/task-modules-and-cards/cards/cards-actions.md#actionopenurl) card action for Adaptive Cards. With deep link URLs, the dialog URL or Adaptive Card body is already known to avoid a server round-trip relative to `task/fetch`.
 
 > [!IMPORTANT]
@@ -23,7 +23,7 @@ There are two ways of invoking dialogs:
 
 ## Create a dialog launcher
 
-To invoke a dialog from a bot, send an Adaptive Card with `TaskFetchAction` buttons. Each button includes data that your bot uses to determine which dialog content to return.
+To invoke a dialog from a bot, send an Adaptive Card with `Action.Submit` buttons whose `data.msteams.type` is `task/fetch`. Each button includes data that your bot uses to determine which dialog content to return.
 
 [!INCLUDE [ocdi-warning](../../includes/tabs/ocdi-warning.md)]
 
@@ -31,9 +31,9 @@ To invoke a dialog from a bot, send an Adaptive Card with `TaskFetchAction` butt
 
 The following steps provide instructions on how to invoke a dialog (referred as task module in TeamsJS v1.x) using `task/fetch`:
 
-1. This image shows an Adaptive Card with a **Buy** [`Action.Execute`](~/task-modules-and-cards/cards/cards-actions.md#actionexecute) card action. The value of the `type` property is `task/fetch` and the rest of the `data` object can be of your choice.
-1. The bot receives a `card.action` activity. In the Teams SDK, you handle this using the `OnAdaptiveCardAction` handler. For more information, see [Executing Actions](/microsoftteams/platform/teams-sdk/in-depth-guides/adaptive-cards/executing-actions).
-1. The bot creates an `ActionResponse` object and returns it. For more information on schema for responses, see the [discussion on task/submit](#handle-dialog-submit-events). The following code provides an example of the response body that contains a [TaskInfo object](~/task-modules-and-cards/task-modules/invoking-task-modules.md) embedded in a wrapper object:
+1. Send an Adaptive Card with a **Buy** button that triggers `task/fetch`. In TypeScript, use `SubmitAction` with `TaskFetchSubmitActionData` as its `data.msteams` value. Include any data your bot needs to select the dialog content.
+1. Handle the `task/fetch` invoke with `app.on('dialog.open', ...)` in TypeScript, `teams.OnTaskFetch(...)` in C# SDK v2.1, or `@app.on_dialog_open` in Python. For more information, see [Invoke and dismiss dialogs](invoking-task-modules.md).
+1. Return a `continue` response whose `task.value` contains either `card` for an Adaptive Card dialog or `url` for a webpage dialog. For more information on response schemas, see [Handle dialog submit events](#handle-dialog-submit-events). The following example contains a [TaskInfo object](invoking-task-modules.md) embedded in a wrapper object:
 
     ```json
     {
@@ -50,9 +50,9 @@ The following steps provide instructions on how to invoke a dialog (referred as 
     }
     ```
 
-    The `task/fetch` event and its response for bots is similar to the `microsoftTeams.tasks.startTask()` function in the Microsoft Teams JavaScript client library (TeamsJS).
+    In the Microsoft Teams JavaScript client library (TeamsJS), use [dialog.url.bot.open()](/javascript/api/@microsoft/teams-js/dialog.url.bot) for webpage dialogs or [dialog.adaptiveCard.bot.open()](/javascript/api/@microsoft/teams-js/dialog.adaptivecard.bot) for Adaptive Card dialogs that submit results to a bot. These APIs open known dialog content rather than fetching it through `task/fetch`.
 
-1. Microsoft Teams displays the dialog.
+1. Microsoft Teams uses `task.value` from the response to display the dialog.
 
 The next section provides details on submitting the result of a dialog.
 
@@ -60,8 +60,8 @@ The next section provides details on submitting the result of a dialog.
 
 When the user finishes with the dialog, the result is submitted back to your app. How submission works depends on the dialog content type:
 
-* **Adaptive Card (TaskInfo.card)**: When the user selects an `Action.Submit` button, Teams sends a dialog submit event to your app. Your dialog submit handler receives the form data from the card. In C#, use the `[TaskSubmit]` attribute. In TypeScript, use `app.on('dialog.submit', ...)`. In Python, use `@app.on_dialog_submit`.
-* **Webpage (TaskInfo.url)**: The webpage calls `microsoftTeams.tasks.submitTask(formData)` from the TeamsJS client library, which triggers the same dialog submit event in your app.
+* **Adaptive Card (TaskInfo.card)**: When the user selects an `Action.Submit` button, Teams sends a dialog submit event to your app. Your dialog submit handler receives the form data from the card. In C# SDK v2.1, use `teams.OnTaskSubmit(...)`. For earlier C# SDK versions, use the `[TaskSubmit]` attribute. In TypeScript, use `app.on('dialog.submit', ...)`. In Python, use `@app.on_dialog_submit`.
+* **Webpage (TaskInfo.url)**: The webpage calls `microsoftTeams.dialog.url.submit(formData, appId)` from the TeamsJS client library, where `appId` identifies the app that opened the dialog. This triggers the same dialog submit event in your app.
 
 ## Handle dialog submit events
 
@@ -430,19 +430,36 @@ return InvokeResponse(
 
 ---
 
-### Bot Framework card actions vs. Adaptive Card Action.Submit actions
+<a name="bot-framework-card-actions-vs-adaptive-card-actionsubmit-actions"></a>
 
-The schema for Bot Framework card actions is different from Adaptive Card `Action.Submit` actions and the way to invoke dialogs is also different. The `data` object in `Action.Submit` contains a `msteams` object so it doesn't interfere with other properties in the card. The following table shows an example of each card action:
+### Open a dialog with Adaptive Card Action.Submit
 
-| Bot Framework card action                              | Adaptive Card Action.Submit action                     |
-| ------------------------------------------------------ | ------------------------------------------------------ |
-| <pre>{<br/>  "type": "invoke",<br/>  "title": "Buy",<br/>  "value": {<br/>    "type": "task/fetch",<br/>    &lt;...&gt;<br/>  }<br/>}</pre> | <pre>{<br/>  "type": "Action.Submit",<br/>  "id": "btnBuy",<br/>  "title": "Buy",<br/>  "data": {<br/>    &lt;...&gt;,<br/>    "msteams": {<br/>      "type": "task/fetch"<br/>    }<br/>  }<br/>}</pre>  |
+Set `data.msteams.type` to `task/fetch` in an Adaptive Card `Action.Submit` button to tell Teams to send a `task/fetch` invoke to your bot. Keep any custom data alongside the `msteams` object.
+
+In TypeScript, use `SubmitAction` with [TaskFetchSubmitActionData](/javascript/api/teams-sdk-typescript/@microsoft/teams.cards/taskfetchsubmitactiondata) as its `data.msteams` value. `TaskFetchSubmitActionData` sets the Teams-specific `type` to `task/fetch` and replaces the deprecated `TaskFetchAction`.
+
+The following JSON shows the `Action.Submit` button:
+
+```json
+{
+  "type": "Action.Submit",
+  "id": "btnBuy",
+  "title": "Buy",
+  "data": {
+    "msteams": {
+      "type": "task/fetch"
+    }
+  }
+}
+```
+
+Handle the invoke with `app.on('dialog.open', ...)` in TypeScript, `teams.OnTaskFetch(...)` in C# (Teams SDK v2.1), or `@app.on_dialog_open` in Python. Return a `continue` response containing the dialog content, as described in [Create a dialog launcher](#create-a-dialog-launcher).
 
 ## Code sample
 
-|Sample name | Description | .NET | Node.js | Manifest| Python |
+|Sample name | Description | .NET | Node.js | Python |
 |----------------|-----------------|--------------|----------------|----------------|
-|Dialog sample bots-V4 | This sample app demonstrate how to use Dialogs (referred as task modules in TeamsJS v1.x) using Bot Framework v4. |[View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/dotnet/bot-task-modules)|[View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/nodejs/bot-task-modules)| NA | [View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/python/bot-task-modules) |
+| Bot dialogs with Teams SDK | This sample demonstrates how to use Teams SDK to open Adaptive Card and webpage dialogs, handle form submissions, and create multi-step dialogs in Microsoft Teams. |[View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/dotnet/bot-task-modules)|[View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/nodejs/bot-task-modules)| [View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsSDK/bot-task-modules/python/bot-task-modules) |
 
 ## See also
 
