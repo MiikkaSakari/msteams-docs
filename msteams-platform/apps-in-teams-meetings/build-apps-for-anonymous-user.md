@@ -46,7 +46,7 @@ To test your app's experience for anonymous users, select the URL in the meeting
 
 ## In-Meeting getContext from Teams client library
 
-Apps receive the following information for an anonymous user when they call the `getContext` API from the [shared app stage](~/apps-in-teams-meetings/build-apps-for-teams-meeting-stage.md). You can recognize anonymous users by checking for a `userLicenseType` value of `Anonymous`.
+Apps receive the following information for an anonymous user when they call the `getContext` API from the [shared app stage](~/apps-in-teams-meetings/build-apps-for-teams-meeting-stage.md). You can recognize anonymous users by checking for a `user.licenseType` value of `Anonymous`.
 
 # [JavaScript](#tab/javascript)
 
@@ -102,10 +102,10 @@ microsoftTeams.app.getContext().then((context) => {
 
 | **Property name** | **Description** |
 | --- | --- |
-| `userObjectId` | Empty string for anonymous user. |
-| `userLicenseType` | `Anonymous` represents anonymous user. |
-| `loginHint` | Empty string for anonymous user. |
-| `userPrincipalName` | Empty string for anonymous user. |
+| `user.id` | Empty string for anonymous user. |
+| `user.licenseType` | `Anonymous` represents anonymous user. |
+| `user.loginHint` | Empty string for anonymous user. |
+| `user.userPrincipalName` | Empty string for anonymous user. |
 
 For more information on `getContext`, see [get context by using the Microsoft Teams JavaScript library.](~/tabs/how-to/access-teams-context.md#get-context-by-using-the-microsoft-teams-javascript-library)
 
@@ -135,42 +135,71 @@ The [get members](/microsoftteams/platform/bots/how-to/get-teams-context#fetch-t
 
 ### ConversationUpdate activity MembersAdded and MembersRemoved
 
+The following C# examples use Teams SDK v2.2 or later. Register the handlers on the `teams` instance configured as described in [Teams SDK code basics](../concepts/sdk-code-basics.md).
+
 `MembersAdded`
 
 ```csharp
-protected override async Task OnTeamsMembersAddedAsync(IList<TeamsChannelAccount> membersAdded, TeamInfo teamInfo, ITurnContext<IConversationUpdateActivity> turnContext, CancellationToken cancellationToken)
-  {
-     foreach (var teamMember in membersAdded)
-     {
-         // If UserRole == "anonymous", it indicates an anonymous user
-         if (teamMember.UserRole == "anonymous" )
-          {
-             // Add your custom logic here
-          }
-          else
-          {
-           // Add your custom logic here
-          }
-     }
-  }
+using Microsoft.Teams.Apps;
+using System.Threading.Tasks;
+
+teams.OnMembersAdded((context, cancellationToken) =>
+{
+    if (context.Activity.MembersAdded is not { } membersAdded)
+    {
+        return Task.CompletedTask;
+    }
+
+    foreach (var member in membersAdded)
+    {
+        if (member.Id == context.Activity.Recipient?.Id)
+        {
+            continue;
+        }
+
+        if (member.UserRole == "anonymous" || string.IsNullOrEmpty(member.AadObjectId))
+        {
+            // Add your custom logic for anonymous users here.
+        }
+        else
+        {
+            // Add your custom logic for other users here.
+        }
+    }
+
+    return Task.CompletedTask;
+});
 ```
 
 `MembersRemoved`
 
 ```csharp
-protected override async Task OnTeamsMembersRemovedAsync(IList<TeamsChannelAccount> membersRemoved, TeamInfo teamInfo, ITurnContext<IConversationUpdateActivity> turnContext, CancellationToken cancellationToken)
-   foreach (var member in membersRemoved)
-   {
-      // If AadObjectId is null, it indicates an anonymous user
-       if (member.AadObjectId == null)
-       {
-           // Add your custom logic here
-       }
-       else
-       {
-           // Add your custom logic here
-       }
-   }
+teams.OnMembersRemoved((context, cancellationToken) =>
+{
+    if (context.Activity.MembersRemoved is not { } membersRemoved)
+    {
+        return Task.CompletedTask;
+    }
+
+    foreach (var member in membersRemoved)
+    {
+        if (member.Id == context.Activity.Recipient?.Id)
+        {
+            continue;
+        }
+
+        if (member.AadObjectId == null)
+        {
+            // Add your custom logic for anonymous users here.
+        }
+        else
+        {
+            // Add your custom logic for other users here.
+        }
+    }
+
+    return Task.CompletedTask;
+});
 ```
 
 > [!NOTE]
@@ -179,32 +208,25 @@ protected override async Task OnTeamsMembersRemovedAsync(IList<TeamsChannelAccou
 
 ### Create Conversation API
 
-Bots aren't allowed to initiate a one-on-one conversation with an anonymous user. If a bot calls the [Create Conversation API](/dotnet/api/microsoft.bot.builder.botframeworkadapter.createconversationasync) with the user ID of an anonymous user, it receives a `400` Bad Request status code and the following error response:
+Bots aren't allowed to initiate a one-on-one conversation with an anonymous user. If a bot calls the Create Conversation API with the user ID of an anonymous user, it receives a `400` Bad Request status code and the following error response:
+
+The following Teams SDK C# example illustrates this unsupported request. Within an activity handler, `teamMember` represents an anonymous participant returned by the member APIs.
 
 ```csharp
+using Microsoft.Teams.Core;
+using Microsoft.Teams.Core.Schema;
+
 var conversationParameters = new ConversationParameters
-    {
-       IsGroup = false,
-       Bot = turnContext.Activity.Recipient,
-       Members = new ChannelAccount[] { teamMember },
-       TenantId = turnContext.Activity.Conversation.TenantId,
-    };
-    
-    await ((CloudAdapter)turnContext.Adapter).CreateConversationAsync(
+{
+    IsGroup = false,
+    Bot = context.Activity.Recipient,
+    Members = new ChannelAccount[] { teamMember },
+    TenantId = context.Activity.TenantId,
+};
+
+await context.Api.Conversations.CreateAsync(
     conversationParameters,
-    async (t1, c1) =>
-    {
-       conversationReference = t1.Activity.GetConversationReference();
-       await ((CloudAdapter)turnContext.Adapter).ContinueConversationAsync(
-       _appId,
-       conversationReference,
-       async (t2, c2) =>
-       {
-         await t2.SendActivityAsync(proactiveMessage, c2);
-        },
-        cancellationToken);
-    },
-cancellationToken);
+    cancellationToken: cancellationToken);
 ```
 
 ```json
@@ -234,12 +256,6 @@ Anonymous users can view and interact with Adaptive Cards in the meeting chat. A
 
     :::image type="content" source="../assets/images/apps-in-meetings/app-icon.png" alt-text="Screenshot shows how the app icon displays for anonymous user.":::
 
-## Code sample
-
-|Sample name | Description | .NET |Node.js|
-|----------------|-----------------|--------------|--------------|
-| Anonymous user support | This sample app enables anonymous user support in Teams meeting apps using Microsoft Entra ID, Teams SDK, and tunneling setup, allowing guests to interact through features like meeting tabs and Stageview. | [View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsJS/app-anonymous-users/csharp) | [View](https://github.com/OfficeDev/Microsoft-Teams-Samples/tree/main/samples/TeamsJS/app-anonymous-users/nodejs)|
-
 ## Next step
 
 > [!div class="nextstepaction"]
@@ -250,5 +266,5 @@ Anonymous users can view and interact with Adaptive Cards in the meeting chat. A
 * [Apps for Teams meetings and calls](teams-apps-in-meetings.md)
 * [Build apps for Teams meeting stage](build-apps-for-teams-meeting-stage.md)
 * [Meeting apps APIs](meeting-apps-apis.md)
-* [How Microsoft Teams bots work](/azure/bot-service/bot-builder-basics-teams)
+* [Teams SDK code basics](../concepts/sdk-code-basics.md)
 * [Get context for your tab](../tabs/how-to/access-teams-context.md)
