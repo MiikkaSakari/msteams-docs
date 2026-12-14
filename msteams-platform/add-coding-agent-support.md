@@ -2,12 +2,12 @@
 title: Add coding agent support
 description: Add coding agent support to your Teams development workflow. Use the teams-dev skill with Copilot, Claude Code, Cursor, and other agents to build faster. Learn how.
 ms.topic: article
-ms.date: 11/24/2026
+ms.date: 12/14/2026
 ---
 
 # Add coding agent support
 
-Teams SDK offers a dedicated coding agent skill, `teams-dev`, to support support for building agents and apps, well as llms.txt files that agents can use to search and consume the documentation.
+Teams SDK offers a dedicated coding agent skill, `teams-dev`, to support building agents and apps, as well as llms.txt files that agents can use to search and consume the documentation.
 
 ## The teams-dev coding agent skill
 
@@ -116,6 +116,14 @@ Agent: I'll create an echo bot for you.
 Instead of installing a skill, you can point your coding agent at the Teams platform llms.txt files. These agent-optimized, plain-text copies of the documentation are designed to maximize your agent's ability to answer questions about Teams development and build Teams agents and apps without installing anything. See [llmstxt.org](https://llmstxt.org) for more information.
 
 ### Available files
+
+#### Teams Developer site
+
+Overview of building agents for Microsoft Teams, with links to getting started, bringing an existing agent to Teams, building with coding agents and developer events.
+
+```
+https://developer.microsoft.com/en-us/microsoft-teams/llms.txt
+```
 
 #### Root
 
